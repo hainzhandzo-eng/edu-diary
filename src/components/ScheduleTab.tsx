@@ -97,14 +97,6 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       duration_minutes: computeDurationMinutes(prev.start_time, newEnd),
     }));
   };
-  const handleEndChange = (newEnd: string) => {
-  setForm((prev) => ({
-    ...prev,
-    end_time: newEnd,
-    duration_minutes: computeDurationMinutes(prev.start_time, newEnd),
-  }));
-};
-  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
