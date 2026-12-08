@@ -166,10 +166,7 @@ export const App: React.FC = () => {
               </div>
             </div>
           </div>
-
-          <span className="text-[11px] font-bold px-2 py-1 rounded bg-accent-muted text-accent-bright border border-accent shrink-0">
-            LIVE
-          </span>
+          
         </div>
       </header>
 
