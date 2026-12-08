@@ -223,24 +223,27 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onSwitchProfile}
-            className="touch-target px-3 py-2 rounded-lg bg-bg-elevated border border-line text-sm font-semibold text-ink-primary flex items-center justify-center gap-1.5"
-          >
-            <Users size={16} />
-            <span>Сменить профиль</span>
-          </button>
+       <div className={isAdmin ? 'grid grid-cols-2 gap-2 pt-1' : 'pt-1'}>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onSwitchProfile}
+              className="touch-target px-3 py-2 rounded-lg bg-bg-elevated border border-line text-sm font-semibold text-ink-primary flex items-center justify-center gap-1.5"
+            >
+              <Users size={16} />
+              <span>Сменить профиль</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onLogoutGroup}
-            className="touch-target px-3 py-2 rounded-lg bg-bg-elevated border border-line text-sm font-semibold text-accent-bright flex items-center justify-center gap-1.5"
+            className="w-full touch-target px-3 py-2 rounded-lg bg-bg-elevated border border-line text-sm font-semibold text-accent-bright flex items-center justify-center gap-1.5"
           >
             <LogOut size={16} />
             <span>Выйти из группы</span>
           </button>
         </div>
+        
       </section>
 
       {/* Панель Старосты: гибкое делегирование прав внутри своей группы */}
