@@ -81,14 +81,22 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     }));
   };
 
-  const handleDurationChange = (rawVal: string) => {
+ const handleDurationChange = (rawVal: string) => {
     const mins = Math.max(1, parseInt(rawVal || '0', 10) || 1);
     setForm((prev) => ({
       ...prev,
       duration_minutes: mins,
       end_time: computeEndTime(prev.start_time, mins),
     }));
-    
+  };
+
+  const handleEndChange = (newEnd: string) => {
+    setForm((prev) => ({
+      ...prev,
+      end_time: newEnd,
+      duration_minutes: computeDurationMinutes(prev.start_time, newEnd),
+    }));
+  };
   const handleEndChange = (newEnd: string) => {
   setForm((prev) => ({
     ...prev,
