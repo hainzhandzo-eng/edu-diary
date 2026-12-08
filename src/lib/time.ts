@@ -31,6 +31,17 @@ export function computeEndTime(startTime: string, durationMinutes: number): stri
   const mm = String(totalMins % 60).padStart(2, '0');
   return `${hh}:${mm}`;
 }
+/** Вычисляет длительность в минутах между startTime и endTime (HH:MM) */
+export function computeDurationMinutes(startTime: string, endTime: string): number {
+  const s = startTime.split(':').map(Number);
+  const e = endTime.split(':').map(Number);
+  if (s.length < 2 || e.length < 2 || s.some(Number.isNaN) || e.some(Number.isNaN)) {
+    return 90;
+  }
+  let diff = e[0] * 60 + e[1] - (s[0] * 60 + s[1]);
+  if (diff <= 0) diff += 24 * 60;
+  return Math.max(1, Math.min(480, diff));
+}
 
 /** Текущая дата в формате YYYY-MM-DD (локальная таймзона) */
 export function getTodayIsoDate(): string {
