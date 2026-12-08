@@ -3,6 +3,7 @@ import { Plus, Pencil, Trash2, Clock, MapPin, X } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ScheduleItem } from '../types/database';
 import { DAYS_OF_WEEK, computeEndTime, formatTimeShort, getTodayDayOfWeek } from '../lib/time';
+import { DAYS_OF_WEEK, computeDurationMinutes, computeEndTime, formatTimeShort, getTodayDayOfWeek } from '../lib/time';
 
 interface ScheduleTabProps {
   supabase: SupabaseClient;
