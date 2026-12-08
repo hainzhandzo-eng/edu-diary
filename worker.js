@@ -166,27 +166,28 @@ export default {
           }
           return new Response('OK');
         }
-
-        if (update.message?.text) {
+        
+if (update.message?.text) {
           const chatId = update.message.chat.id;
           const txt = update.message.text.trim();
+          const cmd = txt.split(/\s+/)[0].split('@')[0].toLowerCase();
 
-          if (txt === '/start' || txt === '🔄 Сменить группу') {
+          if (cmd === '/start' || cmd === '/group' || txt === '🔄 Сменить группу') {
             await askGroup(token, chatId);
-          } else if (txt === '📅 Пары сегодня') {
+          } else if (cmd === '/today' || txt === '📅 Пары сегодня') {
             const dow = getLocalDow(0);
             await sendSchedule(token, chatId, dow, `📅 Сегодня (${DAYS[dow]})`);
-          } else if (txt === '🗓 Пары завтра') {
+          } else if (cmd === '/tomorrow' || txt === '🗓 Пары завтра') {
             const dow = getLocalDow(1);
             await sendSchedule(token, chatId, dow, `🗓 Завтра (${DAYS[dow]})`);
-          } else if (txt === '📆 Вся неделя') {
+          } else if (cmd === '/week' || txt === '📆 Вся неделя') {
             await sendSchedule(token, chatId, null, '📆 Расписание на неделю');
-          } else if (txt === '📚 Ближайшие ДЗ') {
+          } else if (cmd === '/hw' || txt === '📚 Ближайшие ДЗ') {
             await sendHomework(token, chatId);
-          } else {
-            await sendSchedule(token, chatId, getLocalDow(0), `📅 Сегодня (${DAYS[getLocalDow(0)]})`);
           }
+          // Все остальные сообщения игнорируются
         }
+ 
       } catch (e) {
         console.error('TG webhook error:', e);
       }
