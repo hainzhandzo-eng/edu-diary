@@ -89,6 +89,14 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       duration_minutes: mins,
       end_time: computeEndTime(prev.start_time, mins),
     }));
+    
+    const handleEndChange = (newEnd: string) => {
+  setForm((prev) => ({
+    ...prev,
+    end_time: newEnd,
+    duration_minutes: computeDurationMinutes(prev.start_time, newEnd),
+  }));
+};
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -294,7 +302,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                     max={480}
                     required
                     value={form.duration_minutes}
-                    onChange={(e) => handleDurationChange(e.target.value)}
+                   onChange={(e) => handleEndChange(e.target.value)}
                     className="w-full min-h-[44px] px-2 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
                   />
                 </div>
