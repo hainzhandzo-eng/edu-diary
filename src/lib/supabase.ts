@@ -2,7 +2,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 const SUPABASE_URL = 'https://vgkfvxvdcovlamqtdvzv.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_nNZA1z_hbTD_NDIC03el1Q_9_q8QfVF';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZna2Z2eHZkY292bGFtcXRkdnp2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3NDE5OTYsImV4cCI6MjExMjMxNzk5Nn0.Dm3EP34-9SP8SifSoYpd_AYltKY2Ljl-9lSdqvLphaU';
 
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
   console.error('Отсутствуют VITE_SUPABASE_URL или VITE_SUPABASE_ANON_KEY в .env');
