@@ -89,7 +89,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       end_time: computeEndTime(prev.start_time, mins),
     }));
     
-    const handleEndChange = (newEnd: string) => {
+  const handleEndChange = (newEnd: string) => {
   setForm((prev) => ({
     ...prev,
     end_time: newEnd,
