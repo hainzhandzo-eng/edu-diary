@@ -7,7 +7,7 @@ interface BottomNavProps {
   onChange: (tab: AppTab) => void;
 }
 
-const ITEMS: { id: AppTab; label: string; icon: React.ComponentType<{ size?: number }> }[] = [
+const ITEMS: { id: AppTab; label: string; icon: React.ComponentType<{ size?: string | number }> }[] = [
   { id: 'schedule', label: 'Расписание', icon: CalendarDays },
   { id: 'homework', label: 'ДЗ', icon: BookOpen },
   { id: 'attendance', label: 'Журнал', icon: ClipboardCheck },
