@@ -1,13 +1,8 @@
 /// <reference types="vite/client" />
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const RAW_URL = (import.meta.env.VITE_SUPABASE_URL || '').trim();
-const SUPABASE_URL = /^https?:\/\//i.test(RAW_URL)
-  ? RAW_URL
-  : 'https://vgkfvxvdcovlamqtdvzv.supabase.co';
-const SUPABASE_ANON_KEY =
-  (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim() ||
-  'sb_publishable_nNZA1z_hbTD_NDIC03el1Q_9_q8QfVF';
+const SUPABASE_URL = 'https://vgkfvxvdcovlamqtdvzv.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_nNZA1z_hbTD_NDIC03el1Q_9_q8QfVF';
 
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
   console.error('Отсутствуют VITE_SUPABASE_URL или VITE_SUPABASE_ANON_KEY в .env');
