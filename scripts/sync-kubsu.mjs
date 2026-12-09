@@ -140,7 +140,7 @@ async function scrapeGroupSchedule(page, externalGroupId) {
       if (r.left < minDayX || r.top < headerBottom - 5) return false;
       const txt = (el.innerText || '').trim();
       if (!txt || /^(нет занятий|ксрс)$/i.test(txt)) return false;
-      return /\b(ЛК|ПР|ЛР|ЭКЗ|ЗАЧ|КОНС)\b/.test(txt);
+     return txt.length > 4 && /(?:^|\s)(ЛК|ПР|ЛР|ЭКЗ|ЗАЧ|КОНС)(?:\s|$)/.test(txt);
     });
 
     // Берём только внутренние (не вложенные друг в друга) карточки
