@@ -6,6 +6,7 @@ import { ROLE_LABELS, isAdminAccount } from '../lib/permissions';
 import type { UiSettings } from '../lib/theme';
 import { AppearancePanel } from './AppearancePanel';
 import { AdminAccountsPanel } from './AdminAccountsPanel';
+import { AdminDevicesPanel } from './AdminDevicesPanel';
 
 interface SettingsTabProps {
   supabase: SupabaseClient;
@@ -39,7 +40,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       {/* 1. Кастомизация интерфейса (темы, манга/мемные обои, анимации) */}
       <AppearancePanel settings={uiSettings} onChange={onUiSettingsChange} />
 
-      {/* 2. Текущая учётная запись (без возможности смены/восстановления пароля пользователем) */}
+      {/* 2. Текущая учётная запись */}
       <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -75,7 +76,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
         </div>
 
-        {/* Переключатель группы — доступен только Администратору */}
         {isAdmin && groups.length > 0 && (
           <div className="pt-2 border-t border-line space-y-1.5">
             <label className="text-xs font-semibold text-ink-secondary flex items-center gap-1.5">
@@ -100,16 +100,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         )}
       </section>
 
-      {/* 3. Закрытый модуль администрирования (исключительно для роли Администратор) */}
+      {/* 3. Закрытый модуль администрирования (только для Администратора) */}
       {isAdmin && (
-        <AdminAccountsPanel
-          supabase={supabase}
-          currentAccount={account}
-          groups={groups}
-          activeGroup={activeGroup}
-          profiles={profiles}
-          onMutated={onMutated}
-        />
+        <>
+          <AdminAccountsPanel
+            supabase={supabase}
+            currentAccount={account}
+            groups={groups}
+            activeGroup={activeGroup}
+            profiles={profiles}
+            onMutated={onMutated}
+          />
+          <AdminDevicesPanel supabase={supabase} />
+        </>
       )}
     </div>
   );
