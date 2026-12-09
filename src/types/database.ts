@@ -3,8 +3,26 @@ export type UserRole = 'student' | 'responsible' | 'headman' | 'admin';
 export interface GroupRecord {
   id: string;
   name: string;
+  login?: string;
+}
+
+export interface AccountRecord {
+  id: string;
   login: string;
-  created_at: string;
+  full_name: string;
+  group_id: string | null;
+  group_name?: string | null;
+  role: UserRole;
+  can_manage_homework: boolean;
+  can_mark_attendance: boolean;
+  can_edit_schedule: boolean;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export interface AuthSession {
+  token: string;
+  account: AccountRecord;
 }
 
 export interface Profile {
@@ -20,19 +38,20 @@ export interface Profile {
 export interface ScheduleItem {
   id: string;
   group_id: string;
-  day_of_week: number; // 1 = Пн .. 7 = Вс
+  day_of_week: number;
   subject: string;
-  start_time: string; // HH:MM:SS или HH:MM
+  start_time: string;
   duration_minutes: number;
   end_time: string;
   room: string | null;
+  teacher_name?: string | null;
 }
 
 export interface HomeworkItem {
   id: string;
   group_id: string;
   schedule_item_id: string;
-  due_date: string; // YYYY-MM-DD
+  target_date: string;
   content_html: string;
   updated_by: string | null;
   updated_at: string;
@@ -42,17 +61,11 @@ export interface AttendanceRecord {
   id: string;
   group_id: string;
   schedule_item_id: string;
-  student_id: string;
-  lesson_date: string; // YYYY-MM-DD
-  is_absent: boolean;
+  student_profile_id: string;
+  lesson_date: string;
+  is_present: boolean;
   note: string | null;
   marked_by: string | null;
-}
-
-export interface GroupSession {
-  token: string;
-  group_id: string;
-  group_name: string;
 }
 
 export type AppTab = 'schedule' | 'homework' | 'attendance' | 'settings';
