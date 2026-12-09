@@ -245,6 +245,7 @@ async function scrapeGroupSchedule(page, externalGroupId) {
       subject: item.subject,
       lesson_type: item.lesson_type,
       teacher: item.teacher,
+      teacher_name: item.teacher,
       start_time: item.start_time,
       end_time: item.end_time,
       duration_minutes,
