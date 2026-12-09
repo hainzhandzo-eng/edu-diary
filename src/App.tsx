@@ -14,8 +14,15 @@ import {
   canManageHomework,
   canMarkAttendance,
 } from './lib/permissions';
+import {
+  loadUiSettings,
+  saveUiSettings,
+  subscribeUiSettings,
+  type UiSettings,
+} from './lib/theme';
 import { useGroupRealtime } from './hooks/useGroupRealtime';
 import { Logo } from './components/Logo';
+import { AppBackdrop } from './components/AppBackdrop';
 import { GroupLoginScreen } from './components/GroupLoginScreen';
 import { ProfileSelectScreen } from './components/ProfileSelectScreen';
 import { BottomNav } from './components/BottomNav';
@@ -37,6 +44,7 @@ export const App: React.FC = () => {
   const [adminToken, setAdminToken] = useState<string | null>(() => loadAdminToken());
   const [profileId, setProfileId] = useState<string | null>(() => loadProfileId());
   const [activeTab, setActiveTab] = useState<AppTab>('schedule');
+  const [uiSettings, setUiSettings] = useState<UiSettings>(() => loadUiSettings());
 
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
@@ -45,6 +53,13 @@ export const App: React.FC = () => {
   const [loading, setLoading] = useState(false);
 
   const isAdmin = Boolean(adminToken);
+
+  useEffect(() => subscribeUiSettings(setUiSettings), []);
+
+  const handleUiSettingsChange = useCallback((next: UiSettings) => {
+    setUiSettings(next);
+    saveUiSettings(next);
+  }, []);
 
   const supabase = useMemo(
     () => createScopedSupabase(groupSession?.token, adminToken),
@@ -124,115 +139,137 @@ export const App: React.FC = () => {
     setAdminToken(null);
   };
 
+  const hasBackdrop = uiSettings.wallpaper !== 'none' || uiSettings.effect !== 'none';
+
   // Экран 1: Вход в одну из 5 учебных групп
   if (!groupSession) {
-    return <GroupLoginScreen onSuccess={handleGroupLogin} />;
+    return (
+      <>
+        <AppBackdrop settings={uiSettings} />
+        <div className="relative z-10">
+          <GroupLoginScreen onSuccess={handleGroupLogin} />
+        </div>
+      </>
+    );
   }
 
   // Экран 2: Выбор профиля внутри группы (админ может работать и без выбора профиля)
   if (!currentProfile && !isAdmin) {
     return (
-      <ProfileSelectScreen
-        groupName={groupSession.group_name}
-        profiles={profiles}
-        loading={loading}
-        onSelect={handleSelectProfile}
-        onLogoutGroup={handleLogoutGroup}
-      />
+      <>
+        <AppBackdrop settings={uiSettings} />
+        <div className="relative z-10">
+          <ProfileSelectScreen
+            groupName={groupSession.group_name}
+            profiles={profiles}
+            loading={loading}
+            onSelect={handleSelectProfile}
+            onLogoutGroup={handleLogoutGroup}
+          />
+        </div>
+      </>
     );
   }
 
   // Основное приложение
   return (
-    <div className="min-h-[100dvh] bg-bg-primary text-ink-primary flex flex-col">
-      {/* Шапка */}
-      <header
-        className="sticky top-0 z-20 bg-bg-surface border-b border-line px-4 py-3"
-        style={{ paddingTop: 'calc(var(--safe-top) + 10px)' }}
+    <>
+      <AppBackdrop settings={uiSettings} />
+      <div
+        className={`relative z-10 min-h-[100dvh] text-ink-primary flex flex-col ${
+          hasBackdrop ? 'bg-transparent' : 'bg-bg-primary'
+        }`}
       >
-        <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <Logo size={40} className="shrink-0" />
-            <div className="min-w-0">
-              <div className="font-bold text-base text-ink-primary truncate">
-                {groupSession.group_name}
-              </div>
-              <div className="text-xs text-ink-secondary truncate">
-                {isAdmin
-                  ? 'Администратор'
-                  : currentProfile
-                    ? `${currentProfile.full_name} • ${ROLE_LABELS[currentProfile.role]}`
-                    : ''}
+        {/* Шапка */}
+        <header
+          className="sticky top-0 z-20 bg-bg-surface border-b border-line px-4 py-3"
+          style={{ paddingTop: 'calc(var(--safe-top) + 10px)' }}
+        >
+          <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <Logo size={40} className="shrink-0" />
+              <div className="min-w-0">
+                <div className="font-bold text-base text-ink-primary truncate">
+                  {groupSession.group_name}
+                </div>
+                <div className="text-xs text-ink-secondary truncate">
+                  {isAdmin
+                    ? 'Администратор'
+                    : currentProfile
+                      ? `${currentProfile.full_name} • ${ROLE_LABELS[currentProfile.role]}`
+                      : ''}
+                </div>
               </div>
             </div>
           </div>
-          
-        </div>
-      </header>
+        </header>
 
-      {/* Контент активной вкладки (переключение мгновенное, без анимаций) */}
-      <main
-        className="flex-1 w-full max-w-2xl mx-auto px-4 pt-4"
-        style={{ paddingBottom: 'calc(var(--safe-bottom) + 84px)' }}
-      >
-        {activeTab === 'schedule' && (
-          <ScheduleTab
-            supabase={supabase}
-            groupId={groupSession.group_id}
-            items={schedule}
-            canEdit={canEditSchedule(currentProfile, isAdmin)}
-            onMutated={handleMutated}
-          />
-        )}
+        {/* Контент активной вкладки */}
+        <main
+          className="flex-1 w-full max-w-2xl mx-auto px-4 pt-4"
+          style={{ paddingBottom: 'calc(var(--safe-bottom) + 84px)' }}
+        >
+          {activeTab === 'schedule' && (
+            <ScheduleTab
+              supabase={supabase}
+              groupId={groupSession.group_id}
+              items={schedule}
+              canEdit={canEditSchedule(currentProfile, isAdmin)}
+              onMutated={handleMutated}
+            />
+          )}
 
-        {activeTab === 'homework' && (
-          <HomeworkTab
-            supabase={supabase}
-            groupId={groupSession.group_id}
-            currentProfile={currentProfile}
-            schedule={schedule}
-            homework={homework}
-            profiles={profiles}
-            canManage={canManageHomework(currentProfile, isAdmin)}
-            onMutated={handleMutated}
-          />
-        )}
+          {activeTab === 'homework' && (
+            <HomeworkTab
+              supabase={supabase}
+              groupId={groupSession.group_id}
+              currentProfile={currentProfile}
+              schedule={schedule}
+              homework={homework}
+              profiles={profiles}
+              canManage={canManageHomework(currentProfile, isAdmin)}
+              onMutated={handleMutated}
+            />
+          )}
 
-        {activeTab === 'attendance' && (
-          <AttendanceTab
-            supabase={supabase}
-            groupId={groupSession.group_id}
-            currentProfile={currentProfile}
-            profiles={profiles}
-            schedule={schedule}
-            attendance={attendance}
-            canMark={canMarkAttendance(currentProfile, isAdmin)}
-            onMutated={handleMutated}
-          />
-        )}
+          {activeTab === 'attendance' && (
+            <AttendanceTab
+              supabase={supabase}
+              groupId={groupSession.group_id}
+              currentProfile={currentProfile}
+              profiles={profiles}
+              schedule={schedule}
+              attendance={attendance}
+              canMark={canMarkAttendance(currentProfile, isAdmin)}
+              onMutated={handleMutated}
+            />
+          )}
 
-        {activeTab === 'settings' && (
-          <SettingsTab
-            supabase={supabase}
-            groupSession={groupSession}
-            currentProfile={currentProfile}
-            profiles={profiles}
-            isAdmin={isAdmin}
-            onAdminAuthenticated={handleAdminAuthenticated}
-            onAdminLogout={handleAdminLogout}
-            onSwitchProfile={() => {
-              saveProfileId(null);
-              setProfileId(null);
-            }}
-            onLogoutGroup={handleLogoutGroup}
-            onSwitchGroupAsAdmin={handleGroupLogin}
-            onMutated={handleMutated}
-          />
-        )}
-      </main>
+          {activeTab === 'settings' && (
+            <SettingsTab
+              supabase={supabase}
+              groupSession={groupSession}
+              currentProfile={currentProfile}
+              profiles={profiles}
+              isAdmin={isAdmin}
+              uiSettings={uiSettings}
+              onUiSettingsChange={handleUiSettingsChange}
+              onAdminAuthenticated={handleAdminAuthenticated}
+              onAdminLogout={handleAdminLogout}
+              onSwitchProfile={() => {
+                saveProfileId(null);
+                setProfileId(null);
+              }}
+              onLogoutGroup={handleLogoutGroup}
+              onSwitchGroupAsAdmin={handleGroupLogin}
+              onMutated={handleMutated}
+            />
+          )}
+        </main>
 
-      <BottomNav activeTab={activeTab} onChange={setActiveTab} />
-    </div>
+        <BottomNav activeTab={activeTab} onChange={setActiveTab} />
+      </div>
+    </>
   );
 };
 

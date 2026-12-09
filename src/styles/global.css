@@ -2,11 +2,62 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Жёсткое глобальное отключение любых анимаций и переходов */
-*, *::before, *::after {
+/* По умолчанию анимации отключены для максимальной отзывчивости */
+html:not([data-smooth-ui='true']) *,
+html:not([data-smooth-ui='true']) *::before,
+html:not([data-smooth-ui='true']) *::after {
   transition: none !important;
   animation: none !important;
   scroll-behavior: auto !important;
+}
+
+/* Опциональные лёгкие GPU-переходы (только если включено в настройках) */
+html[data-smooth-ui='true'] button,
+html[data-smooth-ui='true'] a,
+html[data-smooth-ui='true'] input,
+html[data-smooth-ui='true'] select {
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+html[data-smooth-ui='true'] button:active {
+  transform: scale(0.98);
+}
+
+/* Стили углов: Манга-панели (острые) и Мягкие */
+html[data-corners='manga'] .rounded-xl,
+html[data-corners='manga'] .rounded-lg {
+  border-radius: 2px !important;
+}
+
+html[data-corners='soft'] .rounded-xl {
+  border-radius: 20px !important;
+}
+
+html[data-corners='soft'] .rounded-lg {
+  border-radius: 14px !important;
+}
+
+/* Плотность интерфейса (поля ввода всегда >= 16px для iOS) */
+html[data-scale='compact'] {
+  font-size: 14.5px;
+}
+
+html[data-scale='normal'] {
+  font-size: 16px;
+}
+
+html[data-scale='large'] {
+  font-size: 17.5px;
+}
+
+/* Чистый CSS-скринтон манги (0 КБ, мгновенная отрисовка) */
+.bg-manga-halftone {
+  background-color: var(--bg-primary);
+  background-image:
+    radial-gradient(circle at 1px 1px, var(--border-color) 1.15px, transparent 0),
+    linear-gradient(135deg, transparent 48%, var(--accent-muted) 50%, transparent 52%);
+  background-size: 12px 12px, 180px 180px;
+  opacity: 0.55;
 }
 
 html, body, #root {

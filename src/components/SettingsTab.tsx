@@ -3,6 +3,8 @@ import { ShieldAlert, LogOut, Users, KeyRound, Plus, Trash2, ArrowRightLeft } fr
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { GroupRecord, GroupSession, Profile, UserRole } from '../types/database';
 import { ROLE_LABELS, canDelegatePermissions } from '../lib/permissions';
+import type { UiSettings } from '../lib/theme';
+import { AppearancePanel } from './AppearancePanel';
 
 interface SettingsTabProps {
   supabase: SupabaseClient;
@@ -10,6 +12,8 @@ interface SettingsTabProps {
   currentProfile: Profile | null;
   profiles: Profile[];
   isAdmin: boolean;
+  uiSettings: UiSettings;
+  onUiSettingsChange: (next: UiSettings) => void;
   onAdminAuthenticated: (adminToken: string) => void;
   onAdminLogout: () => void;
   onSwitchProfile: () => void;
@@ -24,6 +28,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   currentProfile,
   profiles,
   isAdmin,
+  uiSettings,
+  onUiSettingsChange,
   onAdminAuthenticated,
   onAdminLogout,
   onSwitchProfile,
@@ -31,22 +37,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onSwitchGroupAsAdmin,
   onMutated,
 }) => {
-  // Вход администратора (пароль проверяется ТОЛЬКО на сервере через RPC verify_admin_password)
   const [adminPassword, setAdminPassword] = useState('');
   const [adminError, setAdminError] = useState<string | null>(null);
   const [adminLoading, setAdminLoading] = useState(false);
 
-  // Админ-данные (все 5 групп и все профили)
   const [allGroups, setAllGroups] = useState<GroupRecord[]>([]);
   const [allProfiles, setAllProfiles] = useState<Profile[]>([]);
   const [adminMessage, setAdminMessage] = useState<string | null>(null);
 
-  // Форма создания пользователя администратором
   const [newFullName, setNewFullName] = useState('');
   const [newGroupId, setNewGroupId] = useState(groupSession.group_id);
   const [newRole, setNewRole] = useState<UserRole>('student');
 
-  // Редактирование логина/пароля группы
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editGroupName, setEditGroupName] = useState('');
   const [editGroupLogin, setEditGroupLogin] = useState('');
@@ -205,6 +207,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   return (
     <div className="space-y-5">
+      {/* Настройки интерфейса (темы, манга-обои, карточки, эффекты) */}
+      <AppearancePanel settings={uiSettings} onChange={onUiSettingsChange} />
+
       {/* Текущий профиль и выход */}
       <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
         <h2 className="text-base font-bold text-ink-primary">Текущая сессия</h2>
@@ -223,7 +228,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           )}
         </div>
 
-       <div className={isAdmin ? 'grid grid-cols-2 gap-2 pt-1' : 'pt-1'}>
+        <div className={`grid gap-2 pt-1 ${isAdmin ? 'grid-cols-2' : 'grid-cols-1'}`}>
           {isAdmin && (
             <button
               type="button"
@@ -237,13 +242,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <button
             type="button"
             onClick={onLogoutGroup}
-            className="w-full touch-target px-3 py-2 rounded-lg bg-bg-elevated border border-line text-sm font-semibold text-accent-bright flex items-center justify-center gap-1.5"
+            className="touch-target px-3 py-2 rounded-lg bg-bg-elevated border border-line text-sm font-semibold text-accent-bright flex items-center justify-center gap-1.5"
           >
             <LogOut size={16} />
             <span>Выйти из группы</span>
           </button>
         </div>
-        
       </section>
 
       {/* Панель Старосты: гибкое делегирование прав внутри своей группы */}
@@ -482,7 +486,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               </button>
             </form>
 
-            {/* 3. Распределение пользователей по группам и назначение старост */}
+            {/* 3. Все участники */}
             <div className="space-y-2">
               <h3 className="text-sm font-bold text-ink-primary">
                 Все участники ({allProfiles.length})

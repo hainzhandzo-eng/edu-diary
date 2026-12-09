@@ -1,0 +1,452 @@
+import React, { useRef, useState } from 'react';
+import {
+  Palette,
+  Image as ImageIcon,
+  Sparkles,
+  RotateCcw,
+  Upload,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
+import {
+  DEFAULT_UI_SETTINGS,
+  THEME_PRESETS,
+  WALLPAPER_OPTIONS,
+  compressWallpaperFile,
+  type BlurMode,
+  type CornerMode,
+  type EffectId,
+  type ScaleMode,
+  type SurfaceMode,
+  type ThemePresetId,
+  type UiSettings,
+  type WallpaperId,
+} from '../lib/theme';
+
+interface AppearancePanelProps {
+  settings: UiSettings;
+  onChange: (next: UiSettings) => void;
+}
+
+const ACCENT_SWATCHES = [
+  '#D91E2A',
+  '#F43F5E',
+  '#F97316',
+  '#EAB308',
+  '#10B981',
+  '#06B6D4',
+  '#3B82F6',
+  '#A855F7',
+];
+
+export const AppearancePanel: React.FC<AppearancePanelProps> = ({ settings, onChange }) => {
+  const [expanded, setExpanded] = useState(true);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const patch = (partial: Partial<UiSettings>) => {
+    onChange({ ...settings, ...partial });
+  };
+
+  const handleUploadWallpaper = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadError(null);
+    try {
+      const dataUrl = await compressWallpaperFile(file);
+      patch({
+        wallpaper: 'custom',
+        customWallpaperDataUrl: dataUrl,
+        surface: settings.surface === 'solid' ? 'glass' : settings.surface,
+      });
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Не удалось загрузить обои');
+    }
+  };
+
+  const segBtn = (active: boolean) =>
+    `touch-target px-2.5 py-2 rounded-lg text-xs font-semibold border text-center ${
+      active
+        ? 'bg-accent text-white border-accent-bright'
+        : 'bg-bg-elevated text-ink-secondary border-line'
+    }`;
+
+  return (
+    <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-4">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="w-full flex items-center justify-between gap-2 text-left"
+      >
+        <div className="flex items-center gap-2">
+          <Palette size={20} className="text-accent-bright shrink-0" />
+          <div>
+            <h2 className="text-base font-bold text-ink-primary">Настройки интерфейса</h2>
+            <p className="text-xs text-ink-secondary">
+              Темы, манга-обои, стиль карточек и лёгкие эффекты (сохраняются на этом устройстве)
+            </p>
+          </div>
+        </div>
+        {expanded ? (
+          <ChevronUp size={18} className="text-ink-muted shrink-0" />
+        ) : (
+          <ChevronDown size={18} className="text-ink-muted shrink-0" />
+        )}
+      </button>
+
+      {expanded && (
+        <div className="space-y-5 pt-2 border-t border-line">
+          {/* 1. Цветовые темы */}
+          <div className="space-y-2">
+            <div className="text-xs font-bold uppercase tracking-wide text-ink-secondary">
+              Цветовая тема
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {THEME_PRESETS.map((t) => {
+                const active = settings.theme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => patch({ theme: t.id as ThemePresetId, customAccent: null })}
+                    className={`touch-target p-2.5 rounded-lg border text-left flex items-center gap-2 ${
+                      active
+                        ? 'border-accent-bright bg-bg-elevated'
+                        : 'border-line bg-bg-primary'
+                    }`}
+                  >
+                    <span
+                      className="w-5 h-5 rounded-full border shrink-0 flex items-center justify-center"
+                      style={{ backgroundColor: t.bgPrimary, borderColor: t.borderColor }}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full"
+                        style={{ backgroundColor: t.accentPrimary }}
+                      />
+                    </span>
+                    <span className="text-xs font-semibold text-ink-primary truncate">
+                      {t.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Свой акцентный цвет */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wide text-ink-secondary">
+                Свой акцентный цвет
+              </span>
+              {settings.customAccent && (
+                <button
+                  type="button"
+                  onClick={() => patch({ customAccent: null })}
+                  className="text-xs text-accent-bright font-semibold"
+                >
+                  По теме
+                </button>
+              )}
+            </div>
+            <div className="flex items-center flex-wrap gap-2">
+              {ACCENT_SWATCHES.map((hex) => {
+                const active = settings.customAccent?.toLowerCase() === hex.toLowerCase();
+                return (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => patch({ customAccent: hex })}
+                    aria-label={`Акцент ${hex}`}
+                    className="w-8 h-8 rounded-full border-2"
+                    style={{
+                      backgroundColor: hex,
+                      borderColor: active ? 'var(--text-primary)' : 'transparent',
+                    }}
+                  />
+                );
+              })}
+              <label className="touch-target px-2.5 py-1.5 rounded-lg bg-bg-elevated border border-line text-xs font-semibold text-ink-primary flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="color"
+                  value={settings.customAccent || '#D91E2A'}
+                  onChange={(e) => patch({ customAccent: e.target.value })}
+                  className="w-5 h-5 p-0 border-0 bg-transparent cursor-pointer"
+                />
+                <span>Свой</span>
+              </label>
+            </div>
+          </div>
+
+          {/* 3. Манга-обои и фон */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wide text-ink-secondary flex items-center gap-1.5">
+                <ImageIcon size={14} className="text-accent-bright" />
+                <span>Обои в стиле манги</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="px-2.5 py-1.5 rounded-lg bg-bg-elevated border border-line text-xs font-semibold text-ink-primary flex items-center gap-1"
+              >
+                <Upload size={13} />
+                <span>Своё фото</span>
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                onChange={handleUploadWallpaper}
+                className="hidden"
+              />
+            </div>
+
+            {uploadError && (
+              <div className="p-2 rounded-lg bg-accent-muted border border-accent text-xs text-ink-primary">
+                {uploadError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 gap-2">
+              {WALLPAPER_OPTIONS.map((wp) => {
+                const active = settings.wallpaper === wp.id;
+                return (
+                  <button
+                    key={wp.id}
+                    type="button"
+                    onClick={() =>
+                      patch({
+                        wallpaper: wp.id as WallpaperId,
+                        surface:
+                          wp.id !== 'none' && settings.wallpaper === 'none'
+                            ? 'glass'
+                            : settings.surface,
+                      })
+                    }
+                    className={`rounded-lg overflow-hidden border text-left flex flex-col ${
+                      active ? 'border-accent-bright ring-1 ring-accent-bright' : 'border-line'
+                    }`}
+                  >
+                    <div className="h-20 w-full bg-bg-primary relative overflow-hidden flex items-center justify-center">
+                      {wp.thumbUrl ? (
+                        <img
+                          src={wp.thumbUrl}
+                          alt={wp.label}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : wp.id === 'halftone' ? (
+                        <div className="w-full h-full bg-manga-halftone" />
+                      ) : (
+                        <span className="text-[11px] text-ink-muted">Чистый фон</span>
+                      )}
+                    </div>
+                    <div className="px-2 py-1.5 bg-bg-elevated text-[11px] font-semibold text-ink-primary truncate">
+                      {wp.label}
+                    </div>
+                  </button>
+                );
+              })}
+
+              {settings.customWallpaperDataUrl && (
+                <button
+                  type="button"
+                  onClick={() => patch({ wallpaper: 'custom' })}
+                  className={`rounded-lg overflow-hidden border text-left flex flex-col ${
+                    settings.wallpaper === 'custom'
+                      ? 'border-accent-bright ring-1 ring-accent-bright'
+                      : 'border-line'
+                  }`}
+                >
+                  <div className="h-20 w-full bg-bg-primary overflow-hidden">
+                    <img
+                      src={settings.customWallpaperDataUrl}
+                      alt="Свои обои"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="px-2 py-1.5 bg-bg-elevated text-[11px] font-semibold text-ink-primary truncate">
+                    Свои обои
+                  </div>
+                </button>
+              )}
+            </div>
+
+            {/* Настройки затемнения и размытия обоев */}
+            {settings.wallpaper !== 'none' && settings.wallpaper !== 'halftone' && (
+              <div className="p-3 rounded-lg bg-bg-primary border border-line space-y-3">
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-ink-secondary">Затемнение обоев (читаемость)</span>
+                    <span className="font-bold text-ink-primary">{settings.wallpaperDim}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={35}
+                    max={90}
+                    step={5}
+                    value={settings.wallpaperDim}
+                    onChange={(e) => patch({ wallpaperDim: Number(e.target.value) })}
+                    className="w-full accent-[var(--accent-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-xs text-ink-secondary">Размытие обоев</div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['none', 'Чётко'],
+                        ['low', 'Лёгкое'],
+                        ['medium', 'Мягкое'],
+                      ] as [BlurMode, string][]
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => patch({ wallpaperBlur: id })}
+                        className={segBtn(settings.wallpaperBlur === id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 4. Карточки, углы и масштаб */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold uppercase tracking-wide text-ink-secondary">
+                Поверхность карточек
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    ['solid', 'Плотные'],
+                    ['glass', 'Прозрачные'],
+                  ] as [SurfaceMode, string][]
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => patch({ surface: id })}
+                    className={segBtn(settings.surface === id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold uppercase tracking-wide text-ink-secondary">
+                Стиль углов
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['manga', 'Манга'],
+                    ['standard', 'Стандарт'],
+                    ['soft', 'Мягкие'],
+                  ] as [CornerMode, string][]
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => patch({ corners: id })}
+                    className={segBtn(settings.corners === id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold uppercase tracking-wide text-ink-secondary">
+              Плотность интерфейса
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['compact', 'Компакт'],
+                  ['normal', 'Стандарт'],
+                  ['large', 'Крупнее'],
+                ] as [ScaleMode, string][]
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => patch({ scale: id })}
+                  className={segBtn(settings.scale === id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 5. Оптимизированные анимированные эффекты */}
+          <div className="space-y-2">
+            <div className="text-xs font-bold uppercase tracking-wide text-ink-secondary flex items-center gap-1.5">
+              <Sparkles size={14} className="text-accent-bright" />
+              <span>Анимированный фон (30 FPS, автопауза)</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {(
+                [
+                  ['none', 'Выкл (Эко)'],
+                  ['rain', 'Манга-дождь'],
+                  ['embers', 'Искры'],
+                  ['sakura', 'Лепестки'],
+                ] as [EffectId, string][]
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => patch({ effect: id })}
+                  className={segBtn(settings.effect === id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <label className="flex items-center justify-between gap-3 p-3 rounded-lg bg-bg-primary border border-line cursor-pointer">
+              <div>
+                <div className="text-xs font-semibold text-ink-primary">
+                  Плавные отклики кнопок
+                </div>
+                <div className="text-[11px] text-ink-muted">
+                  Лёгкие 140ms переходы при нажатии (по умолчанию отключены)
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.smoothUi}
+                onChange={(e) => patch({ smoothUi: e.target.checked })}
+                className="w-5 h-5 accent-[var(--accent-primary)] shrink-0"
+              />
+            </label>
+          </div>
+
+          {/* Сброс */}
+          <button
+            type="button"
+            onClick={() => onChange({ ...DEFAULT_UI_SETTINGS })}
+            className="w-full touch-target px-3 py-2 rounded-lg bg-bg-elevated border border-line text-xs font-semibold text-ink-secondary flex items-center justify-center gap-1.5"
+          >
+            <RotateCcw size={14} />
+            <span>Сбросить оформление по умолчанию</span>
+          </button>
+        </div>
+      )}
+    </section>
+  );
+};
