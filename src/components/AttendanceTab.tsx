@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, X, BarChart3, ClipboardCheck } from 'lucide-react';
+import { Check, X, CalendarRange, ClipboardCheck, Search } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AttendanceRecord, Profile, ScheduleItem } from '../types/database';
 import { DAYS_OF_WEEK, formatRuDate, formatTimeShort, getTodayIsoDate } from '../lib/time';
@@ -15,6 +15,44 @@ interface AttendanceTabProps {
   onMutated: () => Promise<void>;
 }
 
+type ViewMode = 'mark' | 'summary';
+
+/** Возвращает день недели (1 = Пн .. 7 = Вс) из даты YYYY-MM-DD в локальной таймзоне */
+function getDayOfWeekFromIso(isoDate: string): number {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    const jsDay = new Date().getDay();
+    return jsDay === 0 ? 7 : jsDay;
+  }
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  const jsDay = d.getDay();
+  return jsDay === 0 ? 7 : jsDay;
+}
+
+/** Границы текущего учебного года по умолчанию (1 сентября – 1 августа) */
+function getDefaultAcademicYearRange(): { from: string; to: string } {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth() + 1; // 1..12
+  const startYear = m >= 9 ? y : y - 1;
+  return {
+    from: `${startYear}-09-01`,
+    to: `${startYear + 1}-08-01`,
+  };
+}
+
+function getCurrentMonthRange(): { from: string; to: string } {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth() + 1;
+  const lastDay = new Date(y, m, 0).getDate();
+  const mm = String(m).padStart(2, '0');
+  return {
+    from: `${y}-${mm}-01`,
+    to: `${y}-${mm}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
 export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   supabase,
   groupId,
@@ -25,26 +63,34 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   canMark,
   onMutated,
 }) => {
-  const [viewMode, setViewMode] = useState<'mark' | 'summary'>('mark');
+  const defaultRange = useMemo(() => getDefaultAcademicYearRange(), []);
+
+  const [mode, setMode] = useState<ViewMode>('mark');
   const [lessonDate, setLessonDate] = useState<string>(getTodayIsoDate());
-  const [selectedScheduleId, setSelectedScheduleId] = useState<string>(schedule[0]?.id || '');
+  const [selectedScheduleId, setSelectedScheduleId] = useState<string>('');
   const [busyStudentId, setBusyStudentId] = useState<string | null>(null);
 
-  // Фильтры для сводки за семестр
-  const [searchQuery, setSearchQuery] = useState('');
-  const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
+  // Параметры «Сводки за период»
+  const [dateFrom, setDateFrom] = useState<string>(defaultRange.from);
+  const [dateTo, setDateTo] = useState<string>(defaultRange.to);
+  const [summaryQuery, setSummaryQuery] = useState<string>('');
 
-  const activeScheduleId = schedule.some((s) => s.id === selectedScheduleId)
+  // ШАГ 3: Показываем ТОЛЬКО пары, которые стоят в расписании в день недели выбранной даты
+  const selectedDayOfWeek = useMemo(() => getDayOfWeekFromIso(lessonDate), [lessonDate]);
+  const selectedDayName =
+    DAYS_OF_WEEK.find((d) => d.value === selectedDayOfWeek)?.full || '';
+
+  const daySchedule = useMemo(
+    () =>
+      schedule
+        .filter((s) => s.day_of_week === selectedDayOfWeek)
+        .sort((a, b) => a.start_time.localeCompare(b.start_time)),
+    [schedule, selectedDayOfWeek],
+  );
+
+  const activeScheduleId = daySchedule.some((s) => s.id === selectedScheduleId)
     ? selectedScheduleId
-    : schedule[0]?.id || '';
-
-  const scheduleMap = useMemo(() => new Map(schedule.map((s) => [s.id, s])), [schedule]);
-
-  const uniqueSubjects = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of schedule) set.add(s.subject);
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ru'));
-  }, [schedule]);
+    : (daySchedule[0]?.id || '');
 
   const attendanceByStudent = useMemo(() => {
     const map = new Map<string, AttendanceRecord>();
@@ -61,39 +107,65 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     [profiles],
   );
 
-  // Сводка пропусков за весь семестр по каждому студенту и дисциплине
-  const semesterSummary = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return sortedStudents
-      .filter((s) => (!q ? true : s.full_name.toLowerCase().includes(q)))
-      .map((student) => {
-        const bySubject = new Map<string, { date: string; note: string | null }[]>();
-        let total = 0;
-
-        for (const rec of attendance) {
-          if (rec.student_id !== student.id || !rec.is_absent) continue;
-          const subj = scheduleMap.get(rec.schedule_item_id)?.subject || 'Удалённый предмет';
-          if (subjectFilter !== 'ALL' && subj !== subjectFilter) continue;
-
-          total += 1;
-          const list = bySubject.get(subj) || [];
-          list.push({ date: rec.lesson_date, note: rec.note });
-          bySubject.set(subj, list);
-        }
-
-        const subjects = Array.from(bySubject.entries())
-          .map(([subject, entries]) => ({
-            subject,
-            entries: entries.sort((a, b) => b.date.localeCompare(a.date)),
-          }))
-          .sort((a, b) => b.entries.length - a.entries.length || a.subject.localeCompare(b.subject, 'ru'));
-
-        return { student, total, subjects };
-      })
-      .sort((a, b) => b.total - a.total || a.student.full_name.localeCompare(b.student.full_name, 'ru'));
-  }, [sortedStudents, attendance, scheduleMap, searchQuery, subjectFilter]);
+  const scheduleById = useMemo(() => {
+    const m = new Map<string, ScheduleItem>();
+    for (const item of schedule) {
+      m.set(item.id, item);
+    }
+    return m;
+  }, [schedule]);
 
   const absentCount = sortedStudents.filter((s) => attendanceByStudent.get(s.id)?.is_absent).length;
+
+  // ШАГ 2: Сводка за выбранный период (dateFrom .. dateTo)
+  const periodSummary = useMemo(() => {
+    const q = summaryQuery.trim().toLowerCase();
+
+    const filteredAbsences = attendance.filter((rec) => {
+      if (!rec.is_absent) return false;
+      if (dateFrom && rec.lesson_date < dateFrom) return false;
+      if (dateTo && rec.lesson_date > dateTo) return false;
+      return true;
+    });
+
+    const byStudent = new Map<string, AttendanceRecord[]>();
+    for (const rec of filteredAbsences) {
+      const list = byStudent.get(rec.student_id) || [];
+      list.push(rec);
+      byStudent.set(rec.student_id, list);
+    }
+
+    const rows = sortedStudents
+      .map((student) => {
+        const records = (byStudent.get(student.id) || []).sort((a, b) =>
+          b.lesson_date.localeCompare(a.lesson_date),
+        );
+        return { student, records };
+      })
+      .filter(({ student, records }) => {
+        if (!q) return true;
+        if (student.full_name.toLowerCase().includes(q)) return true;
+        return records.some((r) => {
+          const subj = scheduleById.get(r.schedule_item_id)?.subject || '';
+          return (
+            subj.toLowerCase().includes(q) ||
+            (r.note || '').toLowerCase().includes(q) ||
+            formatRuDate(r.lesson_date).includes(q)
+          );
+        });
+      })
+      .sort((a, b) => {
+        if (b.records.length !== a.records.length) {
+          return b.records.length - a.records.length;
+        }
+        return a.student.full_name.localeCompare(b.student.full_name, 'ru');
+      });
+
+    const totalAbsences = rows.reduce((sum, r) => sum + r.records.length, 0);
+    const studentsWithAbsences = rows.filter((r) => r.records.length > 0).length;
+
+    return { rows, totalAbsences, studentsWithAbsences };
+  }, [attendance, sortedStudents, dateFrom, dateTo, summaryQuery, scheduleById]);
 
   const toggleAbsent = async (student: Profile) => {
     if (!canMark || !activeScheduleId) return;
@@ -140,146 +212,71 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Переключатель режимов для Старосты / Админа */}
-      {canMark && (
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => setViewMode('mark')}
-            className={`touch-target px-3 py-2 rounded-lg text-sm font-semibold border flex items-center justify-center gap-1.5 ${
-              viewMode === 'mark'
-                ? 'bg-accent text-white border-accent-bright'
-                : 'bg-bg-surface text-ink-secondary border-line'
-            }`}
-          >
-            <ClipboardCheck size={18} />
-            <span>Отметка на паре</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('summary')}
-            className={`touch-target px-3 py-2 rounded-lg text-sm font-semibold border flex items-center justify-center gap-1.5 ${
-              viewMode === 'summary'
-                ? 'bg-accent text-white border-accent-bright'
-                : 'bg-bg-surface text-ink-secondary border-line'
-            }`}
-          >
-            <BarChart3 size={18} />
-            <span>Сводка за семестр</span>
-          </button>
-        </div>
-      )}
+      {/* Переключатель: Отметка на паре / Сводка за период */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => setMode('mark')}
+          className={`touch-target px-3 py-2.5 rounded-xl text-sm font-bold border flex items-center justify-center gap-1.5 ${
+            mode === 'mark'
+              ? 'bg-accent text-white border-accent-bright'
+              : 'bg-bg-surface text-ink-secondary border-line'
+          }`}
+        >
+          <ClipboardCheck size={16} />
+          <span>Отметка</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('summary')}
+          className={`touch-target px-3 py-2.5 rounded-xl text-sm font-bold border flex items-center justify-center gap-1.5 ${
+            mode === 'summary'
+              ? 'bg-accent text-white border-accent-bright'
+              : 'bg-bg-surface text-ink-secondary border-line'
+          }`}
+        >
+          <CalendarRange size={16} />
+          <span>Сводка за период</span>
+        </button>
+      </div>
 
-      {viewMode === 'summary' && canMark ? (
-        <div className="space-y-4">
-          <div className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs text-ink-secondary mb-1">Поиск студента</label>
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Введите фамилию или имя..."
-                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-ink-secondary mb-1">Дисциплина</label>
-                <select
-                  value={subjectFilter}
-                  onChange={(e) => setSubjectFilter(e.target.value)}
-                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
-                >
-                  <option value="ALL">Все дисциплины</option>
-                  {uniqueSubjects.map((subj) => (
-                    <option key={subj} value={subj}>
-                      {subj}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            {semesterSummary.map(({ student, total, subjects }) => (
-              <div
-                key={student.id}
-                className="p-4 rounded-xl bg-bg-surface border border-line space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="font-bold text-ink-primary truncate">{student.full_name}</div>
-                  <span
-                    className={`text-xs font-bold px-2.5 py-1 rounded border shrink-0 ${
-                      total > 0
-                        ? 'bg-accent-muted text-accent-bright border-accent'
-                        : 'bg-bg-elevated text-ink-secondary border-line'
-                    }`}
-                  >
-                    Всего: {total} Н
-                  </span>
-                </div>
-
-                {subjects.length === 0 ? (
-                  <div className="text-xs text-ink-muted">Пропусков нет</div>
-                ) : (
-                  <div className="space-y-2 pt-1 border-t border-line">
-                    {subjects.map(({ subject, entries }) => (
-                      <div key={subject} className="space-y-1">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-ink-primary">{subject}</span>
-                          <span className="font-semibold text-accent-bright">{entries.length} Н</span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {entries.map((entry, idx) => (
-                            <span
-                              key={`${entry.date}-${idx}`}
-                              className="text-xs px-2 py-0.5 rounded bg-bg-primary border border-line text-ink-secondary"
-                            >
-                              {formatRuDate(entry.date)}
-                              {entry.note ? ` (${entry.note})` : ''}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : (
+      {mode === 'mark' ? (
         <>
           <div className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-ink-secondary mb-1">Дата занятия</label>
+                <label className="block text-xs text-ink-secondary mb-1">
+                  Дата занятия ({selectedDayName})
+                </label>
                 <input
                   type="date"
                   value={lessonDate}
-                  onChange={(e) => setLessonDate(e.target.value)}
+                  onChange={(e) => {
+                    setLessonDate(e.target.value);
+                    setSelectedScheduleId('');
+                  }}
                   className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
                 />
               </div>
 
               <div>
-                <label className="block text-xs text-ink-secondary mb-1">Пара / предмет</label>
+                <label className="block text-xs text-ink-secondary mb-1">
+                  Пара за {selectedDayName.toLowerCase()} ({daySchedule.length})
+                </label>
                 <select
                   value={activeScheduleId}
                   onChange={(e) => setSelectedScheduleId(e.target.value)}
-                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                  disabled={daySchedule.length === 0}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary disabled:opacity-60"
                 >
-                  {schedule.length === 0 && <option value="">Нет пар в расписании</option>}
-                  {schedule.map((s) => {
-                    const dayShort = DAYS_OF_WEEK.find((d) => d.value === s.day_of_week)?.short || '';
-                    return (
-                      <option key={s.id} value={s.id}>
-                        {dayShort} {formatTimeShort(s.start_time)} — {s.subject}
-                      </option>
-                    );
-                  })}
+                  {daySchedule.length === 0 && (
+                    <option value="">На этот день пар нет</option>
+                  )}
+                  {daySchedule.map((s, idx) => (
+                    <option key={s.id} value={s.id}>
+                      №{idx + 1} • {formatTimeShort(s.start_time)} — {s.subject}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -296,9 +293,9 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
             </div>
           )}
 
-          {!activeScheduleId ? (
+          {daySchedule.length === 0 ? (
             <div className="p-6 rounded-xl bg-bg-surface border border-line text-center text-ink-secondary">
-              Добавьте пары во вкладке «Расписание», чтобы вести журнал посещаемости.
+              На {selectedDayName.toLowerCase()} ({formatRuDate(lessonDate)}) в расписании пар нет.
             </div>
           ) : (
             <div className="space-y-2">
@@ -311,12 +308,16 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                   <div
                     key={student.id}
                     className={`p-3.5 rounded-xl border space-y-2 ${
-                      isAbsent ? 'bg-accent-muted/40 border-accent' : 'bg-bg-surface border-line'
+                      isAbsent
+                        ? 'bg-accent-muted/40 border-accent'
+                        : 'bg-bg-surface border-line'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="font-semibold text-ink-primary truncate">{student.full_name}</div>
+                        <div className="font-semibold text-ink-primary truncate">
+                          {student.full_name}
+                        </div>
                         <div className="text-xs text-ink-secondary">
                           {isAbsent ? 'Отсутствует (Н)' : 'Присутствует'}
                         </div>
@@ -357,6 +358,158 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
             </div>
           )}
         </>
+      ) : (
+        /* ШАГ 2: Сводка за произвольный период (От / До) */
+        <div className="space-y-4">
+          <div className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs text-ink-secondary mb-1">Дата от</label>
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className="w-full min-h-[44px] px-2.5 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-ink-secondary mb-1">Дата до</label>
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="w-full min-h-[44px] px-2.5 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                />
+              </div>
+            </div>
+
+            {/* Быстрый выбор периода */}
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const r = getCurrentMonthRange();
+                  setDateFrom(r.from);
+                  setDateTo(r.to);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-bg-elevated border border-line text-xs font-semibold text-ink-secondary"
+              >
+                Этот месяц
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const r = getDefaultAcademicYearRange();
+                  setDateFrom(r.from);
+                  setDateTo(r.to);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-bg-elevated border border-line text-xs font-semibold text-ink-secondary"
+              >
+                Учебный год (01.09 – 01.08)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDateFrom('');
+                  setDateTo('');
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-bg-elevated border border-line text-xs font-semibold text-ink-secondary"
+              >
+                Всё время
+              </button>
+            </div>
+
+            {/* Поисковая строка по сводке */}
+            <div className="relative">
+              <Search
+                size={16}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted pointer-events-none"
+              />
+              <input
+                type="text"
+                value={summaryQuery}
+                onChange={(e) => setSummaryQuery(e.target.value)}
+                placeholder="Поиск по студенту, предмету или дате..."
+                className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+              />
+            </div>
+
+            {/* Итоги за период */}
+            <div className="flex items-center justify-between text-xs text-ink-secondary pt-2 border-t border-line flex-wrap gap-2">
+              <span>
+                Период:{' '}
+                <span className="text-ink-primary font-semibold">
+                  {dateFrom ? formatRuDate(dateFrom) : 'начало'} –{' '}
+                  {dateTo ? formatRuDate(dateTo) : 'сегодня'}
+                </span>
+              </span>
+              <span className="font-bold text-accent-bright">
+                Всего отсутствий: {periodSummary.totalAbsences}
+              </span>
+            </div>
+          </div>
+
+          {periodSummary.rows.length === 0 ? (
+            <div className="p-6 rounded-xl bg-bg-surface border border-line text-center text-ink-secondary">
+              По выбранному фильтру записей не найдено.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {periodSummary.rows.map(({ student, records }) => (
+                <div
+                  key={student.id}
+                  className="p-4 rounded-xl bg-bg-surface border border-line space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sm text-ink-primary truncate">
+                      {student.full_name}
+                    </span>
+                    <span
+                      className={`text-xs font-bold px-2.5 py-1 rounded-lg border shrink-0 ${
+                        records.length > 0
+                          ? 'bg-accent-muted text-accent-bright border-accent'
+                          : 'bg-bg-elevated text-ink-secondary border-line'
+                      }`}
+                    >
+                      Пропусков: {records.length}
+                    </span>
+                  </div>
+
+                  {records.length > 0 && (
+                    <div className="space-y-1.5 pt-2 border-t border-line">
+                      {records.map((rec) => {
+                        const subj = scheduleById.get(rec.schedule_item_id);
+                        return (
+                          <div
+                            key={rec.id}
+                            className="p-2.5 rounded-lg bg-bg-primary border border-line text-xs space-y-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-ink-primary truncate">
+                                {subj ? subj.subject : 'Удалённая пара'}
+                              </span>
+                              <span className="font-mono text-accent-bright shrink-0">
+                                {formatRuDate(rec.lesson_date)}
+                              </span>
+                            </div>
+                            {subj && (
+                              <div className="text-ink-muted">
+                                {formatTimeShort(subj.start_time)} – {formatTimeShort(subj.end_time)}
+                              </div>
+                            )}
+                            {rec.note && (
+                              <div className="text-ink-secondary">Причина: {rec.note}</div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
