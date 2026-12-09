@@ -4,6 +4,7 @@ export interface GroupRecord {
   id: string;
   name: string;
   login?: string;
+  created_at?: string;
 }
 
 export interface AccountRecord {
@@ -51,7 +52,7 @@ export interface HomeworkItem {
   id: string;
   group_id: string;
   schedule_item_id: string;
-  target_date: string;
+  due_date: string;
   content_html: string;
   updated_by: string | null;
   updated_at: string;
@@ -61,11 +62,17 @@ export interface AttendanceRecord {
   id: string;
   group_id: string;
   schedule_item_id: string;
-  student_profile_id: string;
+  student_id: string;
   lesson_date: string;
-  is_present: boolean;
+  is_absent: boolean;
   note: string | null;
   marked_by: string | null;
+}
+
+export interface GroupSession {
+  token: string;
+  group_id: string;
+  group_name: string;
 }
 
 export type AppTab = 'schedule' | 'homework' | 'attendance' | 'settings';
