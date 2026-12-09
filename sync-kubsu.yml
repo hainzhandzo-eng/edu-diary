@@ -1,0 +1,30 @@
+name: Sync KubSU Timetable (РГФ ФПЛ 121–125)
+
+on:
+  schedule:
+    # Автоматическая синхронизация каждые 4 часа (включая утро перед парами)
+    - cron: '0 */4 * * *'
+  workflow_dispatch:
+
+jobs:
+  sync-schedule:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install sync dependencies (Playwright + Supabase)
+        run: |
+          npm install --no-save playwright @supabase/supabase-js
+          npx playwright install chromium
+
+      - name: Sync timetables from cube.nlabs.su to Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/sync-kubsu.mjs
