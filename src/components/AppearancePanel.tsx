@@ -41,6 +41,7 @@ const ACCENT_SWATCHES = [
 
 export const AppearancePanel: React.FC<AppearancePanelProps> = ({ settings, onChange }) => {
   const [expanded, setExpanded] = useState(true);
+  const [wpTab, setWpTab] = useState<'all' | 'manga' | 'meme'>('all');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -65,6 +66,11 @@ export const AppearancePanel: React.FC<AppearancePanelProps> = ({ settings, onCh
     }
   };
 
+  const visibleWallpapers = WALLPAPER_OPTIONS.filter((w) => {
+    if (wpTab === 'all') return true;
+    return w.category === wpTab || w.category === 'base';
+  });
+
   const segBtn = (active: boolean) =>
     `touch-target px-2.5 py-2 rounded-lg text-xs font-semibold border text-center ${
       active
@@ -84,7 +90,7 @@ export const AppearancePanel: React.FC<AppearancePanelProps> = ({ settings, onCh
           <div>
             <h2 className="text-base font-bold text-ink-primary">Настройки интерфейса</h2>
             <p className="text-xs text-ink-secondary">
-              Темы, манга-обои, стиль карточек и лёгкие эффекты (сохраняются на этом устройстве)
+              Темы, манга и мемные обои, живой фон и лёгкие эффекты (сохраняются на устройстве)
             </p>
           </div>
         </div>
@@ -179,12 +185,12 @@ export const AppearancePanel: React.FC<AppearancePanelProps> = ({ settings, onCh
             </div>
           </div>
 
-          {/* 3. Манга-обои и фон */}
+          {/* 3. Обои: Манга + Мемы + Своё фото */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wide text-ink-secondary flex items-center gap-1.5">
                 <ImageIcon size={14} className="text-accent-bright" />
-                <span>Обои в стиле манги</span>
+                <span>Обои (Манга и Мемы)</span>
               </span>
               <button
                 type="button"
@@ -203,6 +209,30 @@ export const AppearancePanel: React.FC<AppearancePanelProps> = ({ settings, onCh
               />
             </div>
 
+            {/* Фильтр категории обоев */}
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['all', 'Все'],
+                  ['manga', 'Манга'],
+                  ['meme', 'Мемы'],
+                ] as ['all' | 'manga' | 'meme', string][]
+              ).map(([tabId, tabLabel]) => (
+                <button
+                  key={tabId}
+                  type="button"
+                  onClick={() => setWpTab(tabId)}
+                  className={`py-1.5 rounded-lg text-xs font-semibold border ${
+                    wpTab === tabId
+                      ? 'bg-accent text-white border-accent-bright'
+                      : 'bg-bg-primary text-ink-secondary border-line'
+                  }`}
+                >
+                  {tabLabel}
+                </button>
+              ))}
+            </div>
+
             {uploadError && (
               <div className="p-2 rounded-lg bg-accent-muted border border-accent text-xs text-ink-primary">
                 {uploadError}
@@ -210,7 +240,7 @@ export const AppearancePanel: React.FC<AppearancePanelProps> = ({ settings, onCh
             )}
 
             <div className="grid grid-cols-3 gap-2">
-              {WALLPAPER_OPTIONS.map((wp) => {
+              {visibleWallpapers.map((wp) => {
                 const active = settings.wallpaper === wp.id;
                 return (
                   <button
@@ -274,7 +304,7 @@ export const AppearancePanel: React.FC<AppearancePanelProps> = ({ settings, onCh
               )}
             </div>
 
-            {/* Настройки затемнения и размытия обоев */}
+            {/* Настройки затемнения, размытия и живых обоев */}
             {settings.wallpaper !== 'none' && settings.wallpaper !== 'halftone' && (
               <div className="p-3 rounded-lg bg-bg-primary border border-line space-y-3">
                 <div className="space-y-1">
@@ -314,6 +344,23 @@ export const AppearancePanel: React.FC<AppearancePanelProps> = ({ settings, onCh
                     ))}
                   </div>
                 </div>
+
+                <label className="flex items-center justify-between gap-3 pt-1 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-semibold text-ink-primary">
+                      Живые обои (плавный дрейф)
+                    </div>
+                    <div className="text-[11px] text-ink-muted">
+                      Медленное движение картинки через GPU (0% нагрузки на CPU)
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.liveWallpaper}
+                    onChange={(e) => patch({ liveWallpaper: e.target.checked })}
+                    className="w-5 h-5 accent-[var(--accent-primary)] shrink-0"
+                  />
+                </label>
               </div>
             )}
           </div>
@@ -392,19 +439,21 @@ export const AppearancePanel: React.FC<AppearancePanelProps> = ({ settings, onCh
             </div>
           </div>
 
-          {/* 5. Оптимизированные анимированные эффекты */}
+          {/* 5. Оптимизированные анимированные эффекты (Манга + Мемы) */}
           <div className="space-y-2">
             <div className="text-xs font-bold uppercase tracking-wide text-ink-secondary flex items-center gap-1.5">
               <Sparkles size={14} className="text-accent-bright" />
               <span>Анимированный фон (30 FPS, автопауза)</span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
               {(
                 [
                   ['none', 'Выкл (Эко)'],
                   ['rain', 'Манга-дождь'],
                   ['embers', 'Искры'],
                   ['sakura', 'Лепестки'],
+                  ['dvd', 'Отскок DVD'],
+                  ['meme-matrix', 'Мем-матрица'],
                 ] as [EffectId, string][]
               ).map(([id, label]) => (
                 <button

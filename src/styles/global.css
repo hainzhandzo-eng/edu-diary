@@ -3,12 +3,36 @@
 @tailwind utilities;
 
 /* По умолчанию анимации отключены для максимальной отзывчивости */
-html:not([data-smooth-ui='true']) *,
+html:not([data-smooth-ui='true']) *:not(.live-wallpaper-anim),
 html:not([data-smooth-ui='true']) *::before,
 html:not([data-smooth-ui='true']) *::after {
   transition: none !important;
   animation: none !important;
   scroll-behavior: auto !important;
+}
+
+/* Живые обои: плавный GPU-дрейф (только transform, 0 перерисовок) */
+@keyframes liveWallpaperDrift {
+  0% {
+    transform: scale(1.04) translate3d(0%, 0%, 0);
+  }
+  50% {
+    transform: scale(1.11) translate3d(-1.8%, -1.5%, 0);
+  }
+  100% {
+    transform: scale(1.04) translate3d(0%, 0%, 0);
+  }
+}
+
+.live-wallpaper-anim {
+  will-change: transform;
+  animation: liveWallpaperDrift 24s ease-in-out infinite !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-wallpaper-anim {
+    animation: none !important;
+  }
 }
 
 /* Опциональные лёгкие GPU-переходы (только если включено в настройках) */

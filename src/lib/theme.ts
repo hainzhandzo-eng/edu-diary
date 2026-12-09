@@ -12,9 +12,12 @@ export type WallpaperId =
   | 'manga-tokyo'
   | 'manga-moon'
   | 'manga-panels'
+  | 'meme-cat'
+  | 'meme-fine'
+  | 'meme-brain'
   | 'custom';
 
-export type EffectId = 'none' | 'rain' | 'embers' | 'sakura';
+export type EffectId = 'none' | 'rain' | 'embers' | 'sakura' | 'dvd' | 'meme-matrix';
 export type SurfaceMode = 'solid' | 'glass';
 export type CornerMode = 'manga' | 'standard' | 'soft';
 export type ScaleMode = 'compact' | 'normal' | 'large';
@@ -27,6 +30,7 @@ export interface UiSettings {
   customWallpaperDataUrl: string | null;
   wallpaperDim: number; // 35..90 (%)
   wallpaperBlur: BlurMode;
+  liveWallpaper: boolean; // GPU-only Ken Burns drift
   surface: SurfaceMode;
   corners: CornerMode;
   scale: ScaleMode;
@@ -146,30 +150,55 @@ export const THEME_PRESETS: ThemePreset[] = [
 export interface WallpaperOption {
   id: WallpaperId;
   label: string;
+  category: 'base' | 'manga' | 'meme';
   fullUrl?: string;
   thumbUrl?: string;
 }
 
 export const WALLPAPER_OPTIONS: WallpaperOption[] = [
-  { id: 'none', label: 'Без обоев' },
-  { id: 'halftone', label: 'Скринтон (CSS)' },
+  { id: 'none', label: 'Без обоев', category: 'base' },
+  { id: 'halftone', label: 'Скринтон (CSS)', category: 'base' },
   {
     id: 'manga-tokyo',
     label: 'Токийский дождь',
+    category: 'manga',
     fullUrl: '/wallpapers/manga-tokyo.webp',
     thumbUrl: '/wallpapers/manga-tokyo-thumb.webp',
   },
   {
     id: 'manga-moon',
     label: 'Красная луна',
+    category: 'manga',
     fullUrl: '/wallpapers/manga-moon.webp',
     thumbUrl: '/wallpapers/manga-moon-thumb.webp',
   },
   {
     id: 'manga-panels',
     label: 'Панели и тушь',
+    category: 'manga',
     fullUrl: '/wallpapers/manga-panels.webp',
     thumbUrl: '/wallpapers/manga-panels-thumb.webp',
+  },
+  {
+    id: 'meme-cat',
+    label: 'Кот в 3 ночи',
+    category: 'meme',
+    fullUrl: '/wallpapers/meme-cat.webp',
+    thumbUrl: '/wallpapers/meme-cat-thumb.webp',
+  },
+  {
+    id: 'meme-fine',
+    label: 'Всё норм 🔥',
+    category: 'meme',
+    fullUrl: '/wallpapers/meme-fine.webp',
+    thumbUrl: '/wallpapers/meme-fine-thumb.webp',
+  },
+  {
+    id: 'meme-brain',
+    label: 'Мегамозг',
+    category: 'meme',
+    fullUrl: '/wallpapers/meme-brain.webp',
+    thumbUrl: '/wallpapers/meme-brain-thumb.webp',
   },
 ];
 
@@ -180,6 +209,7 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   customWallpaperDataUrl: null,
   wallpaperDim: 68,
   wallpaperBlur: 'none',
+  liveWallpaper: false,
   surface: 'solid',
   corners: 'standard',
   scale: 'normal',
@@ -237,7 +267,6 @@ export function saveUiSettings(next: UiSettings): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
-    // Если пользовательские обои не поместились в localStorage — сохраняем без них
     try {
       const fallback: UiSettings = {
         ...next,
@@ -324,10 +353,6 @@ export function applyUiSettings(settings: UiSettings): void {
   }
 }
 
-/**
- * Сжимает выбранное пользователем фото до компактного JPEG/WebP (~120–220 КБ),
- * чтобы оно мгновенно загружалось и не переполняло localStorage.
- */
 export function compressWallpaperFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
