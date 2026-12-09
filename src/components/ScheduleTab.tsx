@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Pencil, Trash2, Clock, MapPin, X } from 'lucide-react';
+import { Plus, Pencil, Trash2, Clock, MapPin, User, X } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ScheduleItem } from '../types/database';
 import {
@@ -23,6 +23,7 @@ interface FormState {
   id?: string;
   day_of_week: number;
   subject: string;
+  teacher_name: string;
   start_time: string;
   duration_input: string;
   end_time: string;
@@ -45,6 +46,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   const [form, setForm] = useState<FormState>({
     day_of_week: selectedDay,
     subject: '',
+    teacher_name: '',
     start_time: '09:00',
     duration_input: String(DEFAULT_LESSON_DURATION),
     end_time: computeEndTime('09:00', DEFAULT_LESSON_DURATION),
@@ -61,6 +63,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     setForm({
       day_of_week: selectedDay,
       subject: '',
+      teacher_name: '',
       start_time: '09:00',
       duration_input: String(DEFAULT_LESSON_DURATION),
       end_time: computeEndTime('09:00', DEFAULT_LESSON_DURATION),
@@ -79,6 +82,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       id: item.id,
       day_of_week: item.day_of_week,
       subject: item.subject,
+      teacher_name: item.teacher_name || '',
       start_time: start,
       duration_input: String(dur),
       end_time: end,
@@ -172,6 +176,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       group_id: groupId,
       day_of_week: form.day_of_week,
       subject: form.subject.trim(),
+      teacher_name: form.teacher_name.trim() || null,
       start_time: form.start_time,
       duration_minutes: finalDuration,
       end_time: finalEnd,
@@ -260,8 +265,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               key={item.id}
               className="p-4 rounded-xl bg-bg-surface border border-line flex items-start justify-between gap-3"
             >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-xs font-semibold text-accent-bright mb-1">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-2 text-xs font-semibold text-accent-bright">
                   <span>Пара №{idx + 1}</span>
                   <span>•</span>
                   <span className="inline-flex items-center gap-1">
@@ -273,9 +278,15 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                 <div className="text-base font-bold text-ink-primary break-words">
                   {item.subject}
                 </div>
+                {item.teacher_name && (
+                  <div className="text-xs text-ink-secondary flex items-center gap-1.5 break-words">
+                    <User size={14} className="text-accent-bright shrink-0" />
+                    <span>{item.teacher_name}</span>
+                  </div>
+                )}
                 {item.room && (
-                  <div className="mt-1 text-xs text-ink-secondary inline-flex items-center gap-1">
-                    <MapPin size={14} />
+                  <div className="text-xs text-ink-muted inline-flex items-center gap-1.5">
+                    <MapPin size={14} className="shrink-0" />
                     <span>{item.room}</span>
                   </div>
                 )}
@@ -351,6 +362,19 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                   value={form.subject}
                   onChange={(e) => setForm({ ...form, subject: e.target.value })}
                   placeholder="например, Математический анализ"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm text-ink-secondary mb-1">
+                  Преподаватель (ФИО полностью, необязательно)
+                </label>
+                <input
+                  type="text"
+                  value={form.teacher_name}
+                  onChange={(e) => setForm({ ...form, teacher_name: e.target.value })}
+                  placeholder="например, Иванов Иван Иванович"
                   className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
                 />
               </div>
