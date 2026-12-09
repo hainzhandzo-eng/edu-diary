@@ -2,14 +2,18 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Жёсткое глобальное отключение любых анимаций и переходов */
-*, *::before, *::after {
+/* ЖЁСТКИЙ ЗАПРЕТ ВСЕХ АНИМАЦИЙ И ПЕРЕХОДОВ (ЭФФЕКТ СЛАЙД-ШОУ) */
+*,
+*::before,
+*::after {
   transition: none !important;
   animation: none !important;
   scroll-behavior: auto !important;
 }
 
-html, body, #root {
+html,
+body,
+#root {
   margin: 0;
   padding: 0;
   min-height: 100dvh;
@@ -23,55 +27,80 @@ html, body, #root {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Предотвращение авто-зума на iOS Safari при фокусе в полях ввода */
-input, select, textarea, .ProseMirror {
+/* Предотвращаем авто-зум в iOS Safari при фокусе на полях ввода */
+input,
+textarea,
+select,
+[contenteditable='true'] {
   font-size: 16px !important;
-  line-height: 1.45;
+  line-height: 1.4;
 }
 
-/* Минимальная область нажатия 44x44 px */
-.touch-target {
-  min-width: var(--touch-min);
+/* Минимальный размер тач-целей 44x44px */
+button,
+[role='button'],
+a.touch-target {
   min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  touch-action: manipulation;
 }
 
-/* Стилизация Rich Text контента (просмотр ДЗ и редактор Tiptap) */
+/* Safe-area для iOS notch и home indicator */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Стили редактора Tiptap и отрендеренного HTML домашних заданий */
+.hw-content {
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+
 .hw-content p {
-  margin: 0 0 0.5rem 0;
+  margin: 0.35rem 0;
 }
-.hw-content p:last-child {
-  margin-bottom: 0;
-}
+
 .hw-content ul {
   list-style-type: disc;
   padding-left: 1.4rem;
   margin: 0.4rem 0;
 }
+
 .hw-content ol {
   list-style-type: decimal;
   padding-left: 1.4rem;
   margin: 0.4rem 0;
 }
+
 .hw-content a {
-  color: #60A5FA;
+  color: var(--accent-bright);
   text-decoration: underline;
-  word-break: break-word;
+  word-break: break-all;
 }
+
 .hw-content mark {
-  padding: 0 0.15rem;
+  padding: 0.05rem 0.25rem;
   border-radius: 3px;
   color: #0B0B0D;
 }
-.hw-content s {
-  text-decoration: line-through;
-}
-.hw-content u {
-  text-decoration: underline;
-}
 
 .ProseMirror {
+  outline: none;
   min-height: 160px;
   padding: 12px;
-  outline: none;
-  color: var(--text-primary);
+}
+
+.ProseMirror p.is-editor-empty:first-child::before {
+  color: var(--text-muted);
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
 }

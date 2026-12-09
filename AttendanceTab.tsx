@@ -1,202 +1,282 @@
-import React, { useMemo, useState } from 'react';
-import { Check, X } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
-import type { AttendanceRecord, Profile, ScheduleItem } from '../types/database';
-import { DAYS_OF_WEEK, formatTimeShort, getTodayIsoDate } from '../lib/time';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, UserX } from 'lucide-react';
+import { AttendanceRecord, Profile, ScheduleItem } from '../types/database';
+import {
+  formatTimeShort,
+  getDayOfWeekFromDateStr,
+  getTodayISO,
+} from '../lib/dateUtils';
+import { broadcastGroupSync, getSupabaseClient } from '../lib/supabase';
 
 interface AttendanceTabProps {
-  supabase: SupabaseClient;
   groupId: string;
   currentProfile: Profile | null;
   profiles: Profile[];
   schedule: ScheduleItem[];
   attendance: AttendanceRecord[];
-  canMark: boolean;
-  onMutated: () => Promise<void>;
+  onRefresh: () => Promise<void>;
 }
 
 export const AttendanceTab: React.FC<AttendanceTabProps> = ({
-  supabase,
   groupId,
   currentProfile,
   profiles,
   schedule,
   attendance,
-  canMark,
-  onMutated,
+  onRefresh,
 }) => {
-  const [lessonDate, setLessonDate] = useState<string>(getTodayIsoDate());
-  const [selectedScheduleId, setSelectedScheduleId] = useState<string>(schedule[0]?.id || '');
+  const [lessonDate, setLessonDate] = useState<string>(getTodayISO());
+  const [selectedLessonId, setSelectedLessonId] = useState<string>('');
   const [busyStudentId, setBusyStudentId] = useState<string | null>(null);
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
 
-  const activeScheduleId = schedule.some((s) => s.id === selectedScheduleId) ? selectedScheduleId : (schedule[0]?.id || '');
+  const dayOfWeek = getDayOfWeekFromDateStr(lessonDate);
 
-  const attendanceByStudent = useMemo(() => {
-    const map = new Map<string, AttendanceRecord>();
-    for (const rec of attendance) {
-      if (rec.lesson_date === lessonDate && rec.schedule_item_id === activeScheduleId) {
-        map.set(rec.student_id, rec);
-      }
-    }
-    return map;
-  }, [attendance, lessonDate, activeScheduleId]);
-
-  const sortedStudents = useMemo(
-    () => [...profiles].sort((a, b) => a.full_name.localeCompare(b.full_name, 'ru')),
-    [profiles],
+  const lessonsOnDate = useMemo(
+    () =>
+      schedule
+        .filter((s) => s.day_of_week === dayOfWeek)
+        .sort((a, b) => a.start_time.localeCompare(b.start_time)),
+    [schedule, dayOfWeek]
   );
 
-  const absentCount = sortedStudents.filter((s) => attendanceByStudent.get(s.id)?.is_absent).length;
+  useEffect(() => {
+    if (lessonsOnDate.length > 0) {
+      const stillValid = lessonsOnDate.some((l) => l.id === selectedLessonId);
+      if (!stillValid) {
+        setSelectedLessonId(lessonsOnDate[0].id);
+      }
+    } else {
+      setSelectedLessonId('');
+    }
+  }, [lessonsOnDate, selectedLessonId]);
 
-  const toggleAbsent = async (student: Profile) => {
-    if (!canMark || !activeScheduleId) return;
-    setBusyStudentId(student.id);
+  const students = useMemo(
+    () =>
+      profiles
+        .filter((p) => p.role !== 'admin')
+        .sort((a, b) => a.full_name.localeCompare(b.full_name, 'ru')),
+    [profiles]
+  );
 
-    const existing = attendanceByStudent.get(student.id);
-    const nextAbsent = !(existing?.is_absent ?? false);
+  const attendanceMap = useMemo(() => {
+    const map = new Map<string, AttendanceRecord>();
+    attendance
+      .filter(
+        (a) => a.lesson_date === lessonDate && a.schedule_item_id === selectedLessonId
+      )
+      .forEach((a) => map.set(a.student_id, a));
+    return map;
+  }, [attendance, lessonDate, selectedLessonId]);
 
-    await supabase.from('attendance').upsert(
-      {
-        group_id: groupId,
-        schedule_item_id: activeScheduleId,
-        student_id: student.id,
-        lesson_date: lessonDate,
-        is_absent: nextAbsent,
-        note: existing?.note ?? null,
-        marked_by: currentProfile?.id ?? null,
-      },
-      { onConflict: 'schedule_item_id,student_id,lesson_date' },
-    );
+  const absentCount = useMemo(() => {
+    let count = 0;
+    students.forEach((s) => {
+      if (attendanceMap.get(s.id)?.is_absent) count += 1;
+    });
+    return count;
+  }, [students, attendanceMap]);
 
-    setBusyStudentId(null);
-    await onMutated();
+  const toggleAbsence = async (studentId: string) => {
+    if (!selectedLessonId) return;
+    setBusyStudentId(studentId);
+    setError(null);
+    const current = attendanceMap.get(studentId);
+    const nextAbsent = !(current?.is_absent ?? false);
+    const note = (noteDrafts[studentId] ?? current?.note ?? '').trim() || null;
+
+    try {
+      const supabase = getSupabaseClient();
+      const { error: err } = await supabase.from('attendance').upsert(
+        {
+          group_id: groupId,
+          schedule_item_id: selectedLessonId,
+          student_id: studentId,
+          lesson_date: lessonDate,
+          is_absent: nextAbsent,
+          note,
+          marked_by: currentProfile?.id ?? null,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'schedule_item_id,student_id,lesson_date' }
+      );
+      if (err) throw err;
+      await onRefresh();
+      await broadcastGroupSync(groupId, 'attendance');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка сохранения отметки');
+    } finally {
+      setBusyStudentId(null);
+    }
   };
 
-  const updateNote = async (student: Profile, note: string) => {
-    if (!canMark || !activeScheduleId) return;
-    const existing = attendanceByStudent.get(student.id);
+  const saveNote = async (studentId: string) => {
+    if (!selectedLessonId) return;
+    const current = attendanceMap.get(studentId);
+    const note = (noteDrafts[studentId] ?? '').trim() || null;
+    if ((current?.note ?? null) === note) return;
 
-    await supabase.from('attendance').upsert(
-      {
-        group_id: groupId,
-        schedule_item_id: activeScheduleId,
-        student_id: student.id,
-        lesson_date: lessonDate,
-        is_absent: existing?.is_absent ?? true,
-        note: note.trim() || null,
-        marked_by: currentProfile?.id ?? null,
-      },
-      { onConflict: 'schedule_item_id,student_id,lesson_date' },
-    );
-    await onMutated();
+    setBusyStudentId(studentId);
+    setError(null);
+    try {
+      const supabase = getSupabaseClient();
+      const { error: err } = await supabase.from('attendance').upsert(
+        {
+          group_id: groupId,
+          schedule_item_id: selectedLessonId,
+          student_id: studentId,
+          lesson_date: lessonDate,
+          is_absent: current?.is_absent ?? false,
+          note,
+          marked_by: currentProfile?.id ?? null,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'schedule_item_id,student_id,lesson_date' }
+      );
+      if (err) throw err;
+      await onRefresh();
+      await broadcastGroupSync(groupId, 'attendance');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка сохранения примечания');
+    } finally {
+      setBusyStudentId(null);
+    }
   };
 
   return (
     <div className="space-y-4">
-      <div className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs text-ink-secondary mb-1">Дата занятия</label>
-            <input
-              type="date"
-              value={lessonDate}
-              onChange={(e) => setLessonDate(e.target.value)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs text-ink-secondary mb-1">Пара / предмет</label>
-            <select
-              value={activeScheduleId}
-              onChange={(e) => setSelectedScheduleId(e.target.value)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
-            >
-              {schedule.length === 0 && <option value="">Нет пар в расписании</option>}
-              {schedule.map((s) => {
-                const dayShort = DAYS_OF_WEEK.find((d) => d.value === s.day_of_week)?.short || '';
-                return (
-                  <option key={s.id} value={s.id}>
-                    {dayShort} {formatTimeShort(s.start_time)} — {s.subject}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label className="block text-sm text-[var(--text-secondary)] mb-1">
+            Дата занятия
+          </label>
+          <input
+            type="date"
+            value={lessonDate}
+            onChange={(e) => setLessonDate(e.target.value)}
+            className="w-full min-h-[44px] px-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-primary)]"
+          />
         </div>
 
-        <div className="flex items-center justify-between text-xs text-ink-secondary pt-1 border-t border-line">
-          <span>Всего в группе: {sortedStudents.length}</span>
-          <span className="font-semibold text-accent-bright">Отсутствуют: {absentCount}</span>
+        <div>
+          <label className="block text-sm text-[var(--text-secondary)] mb-1">
+            Занятие по расписанию
+          </label>
+          <select
+            value={selectedLessonId}
+            disabled={lessonsOnDate.length === 0}
+            onChange={(e) => setSelectedLessonId(e.target.value)}
+            className="w-full min-h-[44px] px-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-primary)] disabled:opacity-50"
+          >
+            {lessonsOnDate.length === 0 ? (
+              <option value="">На выбранную дату пар нет</option>
+            ) : (
+              lessonsOnDate.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {formatTimeShort(l.start_time)} — {l.subject}
+                </option>
+              ))
+            )}
+          </select>
         </div>
       </div>
 
-      {!canMark && (
-        <div className="p-3 rounded-lg bg-bg-surface border border-line text-xs text-ink-secondary">
-          Режим просмотра. Отмечать пропуски может Староста или участник с выданным правом.
+      {error && (
+        <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--accent-muted)] border border-[var(--accent-primary)] text-sm text-white">
+          {error}
         </div>
       )}
 
-      {!activeScheduleId ? (
-        <div className="p-6 rounded-xl bg-bg-surface border border-line text-center text-ink-secondary">
-          Добавьте пары во вкладке «Расписание», чтобы вести журнал посещаемости.
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {sortedStudents.map((student) => {
-            const rec = attendanceByStudent.get(student.id);
-            const isAbsent = rec?.is_absent ?? false;
-            const isBusy = busyStudentId === student.id;
+      {selectedLessonId ? (
+        <>
+          <div className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm">
+            <span className="text-[var(--text-secondary)]">
+              Всего в группе: <strong className="text-white">{students.length}</strong>
+            </span>
+            <span className="text-[var(--accent-bright)] font-semibold">
+              Отсутствуют: {absentCount}
+            </span>
+          </div>
 
-            return (
-              <div
-                key={student.id}
-                className={`p-3.5 rounded-xl border space-y-2 ${
-                  isAbsent
-                    ? 'bg-accent-muted/40 border-accent'
-                    : 'bg-bg-surface border-line'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="font-semibold text-ink-primary truncate">{student.full_name}</div>
-                    <div className="text-xs text-ink-secondary">
-                      {isAbsent ? 'Отсутствует (Н)' : 'Присутствует'}
+          <div className="space-y-2.5">
+            {students.map((student) => {
+              const rec = attendanceMap.get(student.id);
+              const isAbsent = rec?.is_absent ?? false;
+              const noteVal =
+                noteDrafts[student.id] !== undefined
+                  ? noteDrafts[student.id]
+                  : rec?.note ?? '';
+
+              return (
+                <div
+                  key={student.id}
+                  className={`p-3.5 rounded-[var(--radius-md)] border ${
+                    isAbsent
+                      ? 'bg-[var(--accent-muted)] border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[var(--text-primary)] break-words">
+                        {student.full_name}
+                      </div>
+                      <div className="text-xs text-[var(--text-secondary)]">
+                        {isAbsent ? 'Отсутствует (Н)' : 'Присутствует'}
+                      </div>
                     </div>
+
+                    <button
+                      type="button"
+                      disabled={busyStudentId === student.id}
+                      onClick={() => void toggleAbsence(student.id)}
+                      aria-pressed={isAbsent}
+                      className={`min-w-[116px] min-h-[44px] px-3 rounded-[var(--radius-sm)] font-semibold text-sm flex items-center justify-center gap-1.5 border shrink-0 ${
+                        isAbsent
+                          ? 'bg-[var(--accent-primary)] border-[var(--accent-bright)] text-white'
+                          : 'bg-[var(--bg-elevated)] border-[var(--border-strong)] text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {isAbsent ? (
+                        <>
+                          <UserX size={16} />
+                          <span>Н (Нет)</span>
+                        </>
+                      ) : (
+                        <>
+                          <Check size={16} />
+                          <span>Есть</span>
+                        </>
+                      )}
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={!canMark || isBusy}
-                    onClick={() => toggleAbsent(student)}
-                    className={`touch-target px-3 py-2 rounded-lg font-bold text-sm flex items-center gap-1.5 border shrink-0 disabled:opacity-60 ${
-                      isAbsent
-                        ? 'bg-accent text-white border-accent-bright'
-                        : 'bg-bg-elevated text-ink-primary border-line'
-                    }`}
-                    aria-pressed={isAbsent}
-                  >
-                    {isAbsent ? <X size={18} /> : <Check size={18} />}
-                    <span>{isAbsent ? 'Н' : 'Был'}</span>
-                  </button>
+                  {isAbsent && (
+                    <div className="mt-2.5 flex gap-2">
+                      <input
+                        type="text"
+                        value={noteVal}
+                        onChange={(e) =>
+                          setNoteDrafts((prev) => ({
+                            ...prev,
+                            [student.id]: e.target.value,
+                          }))
+                        }
+                        onBlur={() => void saveNote(student.id)}
+                        placeholder="Причина (например: болеет, справка)"
+                        className="flex-1 min-h-[44px] px-3 rounded-[var(--radius-sm)] bg-[var(--bg-primary)] border border-[var(--border-strong)] text-[var(--text-primary)]"
+                      />
+                    </div>
+                  )}
                 </div>
-
-                {isAbsent && canMark && (
-                  <input
-                    key={`${student.id}-${lessonDate}-${activeScheduleId}`}
-                    type="text"
-                    defaultValue={rec?.note || ''}
-                    onBlur={(e) => updateNote(student, e.target.value)}
-                    placeholder="Причина пропуска (болезнь, ув. причина...)"
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-primary border border-line text-sm text-ink-primary"
-                  />
-                )}
-                {isAbsent && !canMark && rec?.note && (
-                  <div className="text-xs text-ink-secondary">Причина: {rec.note}</div>
-                )}
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+        </>
+      ) : (
+        <div className="p-6 text-center rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+          Выберите дату, на которую в расписании есть занятия.
         </div>
       )}
     </div>

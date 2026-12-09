@@ -1,115 +1,153 @@
-import React from 'react';
-import { LogOut, UserCheck, Users } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
-import type { AccountRecord, GroupRecord, Profile } from '../types/database';
-import { ROLE_LABELS, isAdminAccount } from '../lib/permissions';
-import type { UiSettings } from '../lib/theme';
-import { AppearancePanel } from './AppearancePanel';
-import { AdminAccountsPanel } from './AdminAccountsPanel';
+import React, { useState } from 'react';
+import { Lock, LogOut, RefreshCw, Shield } from 'lucide-react';
+import { Profile } from '../types/database';
+import { roleLabelRu } from '../lib/dateUtils';
+import { getSupabaseClient } from '../lib/supabase';
+import { AdminPanel } from './AdminPanel';
 
 interface SettingsTabProps {
-  supabase: SupabaseClient;
-  account: AccountRecord;
-  groups: GroupRecord[];
-  activeGroup: GroupRecord | null;
-  onSelectGroup: (group: GroupRecord) => void;
-  profiles: Profile[];
-  uiSettings: UiSettings;
-  onUiSettingsChange: (next: UiSettings) => void;
-  onLogout: () => Promise<void>;
-  onMutated: () => Promise<void>;
+  groupId: string | null;
+  groupName: string | null;
+  currentProfile: Profile | null;
+  isAdmin: boolean;
+  onSwitchProfile: () => void;
+  onLogout: () => void;
+  onAdminAuthenticated: (token: string) => void;
+  onSelectActiveGroup: (groupId: string, groupName: string) => void;
+  onRefreshCurrentGroup: () => Promise<void>;
 }
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
-  supabase,
-  account,
-  groups,
-  activeGroup,
-  onSelectGroup,
-  profiles,
-  uiSettings,
-  onUiSettingsChange,
+  groupId,
+  groupName,
+  currentProfile,
+  isAdmin,
+  onSwitchProfile,
   onLogout,
-  onMutated,
+  onAdminAuthenticated,
+  onSelectActiveGroup,
+  onRefreshCurrentGroup,
 }) => {
-  const isAdmin = isAdminAccount(account);
+  const [adminPassword, setAdminPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleAdminLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!adminPassword) {
+      setError('Введите пароль администратора');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const supabase = getSupabaseClient();
+      // Серверная верификация пароля через PostgreSQL RPC (pgcrypto)
+      const { data, error: rpcErr } = await supabase.rpc('verify_admin_password', {
+        input_pass: adminPassword,
+      });
+      if (rpcErr) throw rpcErr;
+      if (!data?.ok) {
+        setError(data?.error || 'Неверный пароль администратора');
+        return;
+      }
+      setAdminPassword('');
+      onAdminAuthenticated(data.token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка проверки пароля');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
-      {/* 1. Кастомизация интерфейса (темы, манга/мемные обои, анимации) */}
-      <AppearancePanel settings={uiSettings} onChange={onUiSettingsChange} />
+      {/* Текущий статус сессии */}
+      <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3">
+        <div className="text-sm text-[var(--text-secondary)]">
+          Текущая группа:{' '}
+          <strong className="text-[var(--text-primary)]">
+            {groupName || 'Не выбрана'}
+          </strong>
+        </div>
+        <div className="text-sm text-[var(--text-secondary)]">
+          Профиль:{' '}
+          <strong className="text-[var(--text-primary)]">
+            {isAdmin
+              ? 'Администратор системы'
+              : currentProfile
+              ? `${currentProfile.full_name} (${roleLabelRu(currentProfile.role)})`
+              : 'Не выбран'}
+          </strong>
+        </div>
 
-      {/* 2. Текущая учётная запись (без возможности смены/восстановления пароля пользователем) */}
-      <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <UserCheck size={18} className="text-accent-bright" />
-            <h2 className="text-base font-bold text-ink-primary">Учётная запись</h2>
-          </div>
+        <div className="flex flex-wrap gap-2 pt-1">
+          {!isAdmin && (
+            <button
+              type="button"
+              onClick={onSwitchProfile}
+              className="flex-1 min-h-[44px] px-3 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-sm font-semibold flex items-center justify-center gap-1.5"
+            >
+              <RefreshCw size={16} />
+              Сменить профиль
+            </button>
+          )}
           <button
             type="button"
             onClick={onLogout}
-            className="touch-target px-3 py-1.5 rounded-lg bg-bg-elevated border border-line text-xs font-semibold text-accent-bright flex items-center gap-1.5"
+            className="flex-1 min-h-[44px] px-3 rounded-[var(--radius-sm)] bg-[var(--accent-muted)] border border-[var(--accent-primary)] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
           >
-            <LogOut size={14} />
-            <span>Выйти</span>
+            <LogOut size={16} />
+            Выйти из аккаунта
           </button>
         </div>
+      </div>
 
-        <div className="text-sm text-ink-secondary space-y-1">
-          <div>
-            ФИО: <span className="text-ink-primary font-semibold">{account.full_name}</span>
-          </div>
-          <div>
-            Логин: <span className="text-ink-primary font-mono">{account.login}</span>
-          </div>
-          <div>
-            Роль:{' '}
-            <span className="text-ink-primary font-semibold">{ROLE_LABELS[account.role]}</span>
-          </div>
-          <div>
-            Группа:{' '}
-            <span className="text-ink-primary font-semibold">
-              {isAdmin ? 'Все группы (Администратор)' : activeGroup?.name || 'Не назначена'}
-            </span>
-          </div>
-        </div>
-
-        {/* Переключатель группы — доступен только Администратору */}
-        {isAdmin && groups.length > 0 && (
-          <div className="pt-2 border-t border-line space-y-1.5">
-            <label className="text-xs font-semibold text-ink-secondary flex items-center gap-1.5">
-              <Users size={14} className="text-accent-bright" />
-              <span>Активная учебная группа (переключение для Админа)</span>
-            </label>
-            <select
-              value={activeGroup?.id ?? ''}
-              onChange={(e) => {
-                const found = groups.find((g) => g.id === e.target.value);
-                if (found) onSelectGroup(found);
-              }}
-              className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
-            >
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-      </section>
-
-      {/* 3. Закрытый модуль администрирования (исключительно для роли Администратор) */}
-      {isAdmin && (
-        <AdminAccountsPanel
-          supabase={supabase}
-          currentAccount={account}
-          groups={groups}
-          activeGroup={activeGroup}
-          profiles={profiles}
-          onMutated={onMutated}
+      {/* Раздел администратора */}
+      {isAdmin ? (
+        <AdminPanel
+          activeGroupId={groupId}
+          onSelectActiveGroup={onSelectActiveGroup}
+          onRefreshCurrentGroup={onRefreshCurrentGroup}
         />
+      ) : (
+        <form
+          onSubmit={handleAdminLogin}
+          className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3"
+        >
+          <div className="flex items-center gap-2 font-bold">
+            <Shield size={18} className="text-[var(--accent-bright)]" />
+            <span>Вход администратора</span>
+          </div>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Для управления всеми 5 группами, паролями и назначением старост введите
+            пароль администратора. Проверка выполняется на сервере.
+          </p>
+
+          {error && (
+            <div className="p-3 rounded bg-[var(--accent-muted)] border border-[var(--accent-primary)] text-sm text-white">
+              {error}
+            </div>
+          )}
+
+          <input
+            type="password"
+            autoComplete="off"
+            value={adminPassword}
+            onChange={(e) => setAdminPassword(e.target.value)}
+            placeholder="Пароль администратора"
+            className="w-full min-h-[44px] px-3 rounded-[var(--radius-sm)] bg-[var(--bg-primary)] border border-[var(--border-strong)] text-[var(--text-primary)]"
+          />
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full min-h-[48px] rounded-[var(--radius-sm)] bg-[var(--accent-primary)] text-white font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            <Lock size={16} />
+            {submitting ? 'Проверка...' : 'Войти в панель администратора'}
+          </button>
+        </form>
       )}
     </div>
   );

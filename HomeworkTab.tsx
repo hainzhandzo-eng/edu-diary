@@ -1,137 +1,178 @@
-import React, { useState } from 'react';
-import { Plus, Pencil, Trash2, Calendar, X } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
-import type { HomeworkItem, Profile, ScheduleItem } from '../types/database';
-import { RichTextEditor } from './RichTextEditor';
+import React, { useMemo, useState } from 'react';
+import { BookOpen, Calendar, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { HomeworkItem, Profile, ScheduleItem } from '../types/database';
+import {
+  DAYS_OF_WEEK,
+  formatDateRu,
+  formatTimeShort,
+  getNextOccurrenceDate,
+  getTodayISO,
+} from '../lib/dateUtils';
 import { sanitizeHomeworkHtml } from '../lib/sanitize';
-import { DAYS_OF_WEEK, formatRuDate, getNextLessonDate, getTodayIsoDate } from '../lib/time';
+import { broadcastGroupSync, getSupabaseClient } from '../lib/supabase';
+import { RichTextEditor } from './RichTextEditor';
 
 interface HomeworkTabProps {
-  supabase: SupabaseClient;
   groupId: string;
   currentProfile: Profile | null;
   schedule: ScheduleItem[];
   homework: HomeworkItem[];
   profiles: Profile[];
   canManage: boolean;
-  onMutated: () => Promise<void>;
+  onRefresh: () => Promise<void>;
 }
 
 export const HomeworkTab: React.FC<HomeworkTabProps> = ({
-  supabase,
   groupId,
   currentProfile,
   schedule,
   homework,
   profiles,
   canManage,
-  onMutated,
+  onRefresh,
 }) => {
-  const [filterMode, setFilterMode] = useState<'upcoming' | 'all'>('upcoming');
-  const [modalOpen, setModalOpen] = useState(false);
+  const [showPast, setShowPast] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [scheduleItemId, setScheduleItemId] = useState<string>('');
-  const [dueDate, setDueDate] = useState<string>(getTodayIsoDate());
-  const [htmlContent, setHtmlContent] = useState<string>('');
+  const [dueDate, setDueDate] = useState<string>(getTodayISO());
+  const [contentHtml, setContentHtml] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const today = getTodayIsoDate();
-  const scheduleMap = new Map(schedule.map((s) => [s.id, s]));
-  const profileMap = new Map(profiles.map((p) => [p.id, p]));
+  const today = getTodayISO();
 
-  const visibleHomework = homework
-    .filter((hw) => (filterMode === 'upcoming' ? hw.due_date >= today : true))
-    .sort((a, b) => a.due_date.localeCompare(b.due_date));
+  const scheduleMap = useMemo(() => {
+    const map = new Map<string, ScheduleItem>();
+    schedule.forEach((s) => map.set(s.id, s));
+    return map;
+  }, [schedule]);
 
-  const openCreate = () => {
+  const profileMap = useMemo(() => {
+    const map = new Map<string, Profile>();
+    profiles.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [profiles]);
+
+  // Студентам по умолчанию показываем ДЗ к ближайшим/предстоящим занятиям
+  const visibleHomework = useMemo(() => {
+    return homework
+      .filter((hw) => (showPast ? true : hw.due_date >= today))
+      .sort((a, b) => a.due_date.localeCompare(b.due_date));
+  }, [homework, showPast, today]);
+
+  const openNewHomework = () => {
     setError(null);
+    const firstLesson = schedule[0];
     setEditingId(null);
-    const first = schedule[0];
-    setScheduleItemId(first?.id || '');
-    setDueDate(first ? getNextLessonDate(first.day_of_week) : today);
-    setHtmlContent('<p></p>');
-    setModalOpen(true);
+    setScheduleItemId(firstLesson?.id || '');
+    setDueDate(
+      firstLesson ? getNextOccurrenceDate(firstLesson.day_of_week) : getTodayISO()
+    );
+    setContentHtml('');
+    setEditorOpen(true);
   };
 
-  const openEdit = (hw: HomeworkItem) => {
+  const openEditHomework = (hw: HomeworkItem) => {
     setError(null);
     setEditingId(hw.id);
     setScheduleItemId(hw.schedule_item_id);
     setDueDate(hw.due_date);
-    setHtmlContent(hw.content_html);
-    setModalOpen(true);
+    setContentHtml(hw.content_html);
+    setEditorOpen(true);
   };
 
-  const handleScheduleChange = (id: string) => {
-    setScheduleItemId(id);
-    const item = scheduleMap.get(id);
-    if (item && !editingId) {
-      setDueDate(getNextLessonDate(item.day_of_week));
+  const handleLessonSelectChange = (newLessonId: string) => {
+    setScheduleItemId(newLessonId);
+    const lesson = scheduleMap.get(newLessonId);
+    if (lesson && !editingId) {
+      setDueDate(getNextOccurrenceDate(lesson.day_of_week));
     }
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!scheduleItemId) {
-      setError('Сначала добавьте хотя бы один предмет в расписание.');
+      setError('Выберите предмет из расписания');
+      return;
+    }
+    const cleanHtml = sanitizeHomeworkHtml(contentHtml);
+    if (!cleanHtml.replace(/<[^>]*>/g, '').trim()) {
+      setError('Введите текст домашнего задания');
       return;
     }
 
     setSaving(true);
     setError(null);
+    try {
+      const supabase = getSupabaseClient();
+      const payload = {
+        group_id: groupId,
+        schedule_item_id: scheduleItemId,
+        due_date: dueDate,
+        content_html: cleanHtml,
+        updated_by: currentProfile?.id ?? null,
+        updated_at: new Date().toISOString(),
+      };
 
-    const cleanHtml = sanitizeHomeworkHtml(htmlContent);
-    const payload = {
-      group_id: groupId,
-      schedule_item_id: scheduleItemId,
-      due_date: dueDate,
-      content_html: cleanHtml,
-      updated_by: currentProfile?.id || null,
-    };
+      if (editingId) {
+        const { error: err } = await supabase
+          .from('homework')
+          .update(payload)
+          .eq('id', editingId);
+        if (err) throw err;
+      } else {
+        const { error: err } = await supabase
+          .from('homework')
+          .upsert(payload, { onConflict: 'schedule_item_id,due_date' });
+        if (err) throw err;
+      }
 
-    const res = editingId
-      ? await supabase.from('homework').update(payload).eq('id', editingId)
-      : await supabase.from('homework').insert(payload);
-
-    setSaving(false);
-    if (res.error) {
-      setError(res.error.message);
-      return;
+      setEditorOpen(false);
+      await onRefresh();
+      await broadcastGroupSync(groupId, 'homework');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка сохранения ДЗ');
+    } finally {
+      setSaving(false);
     }
-
-    setModalOpen(false);
-    await onMutated();
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm('Удалить домашнее задание?')) return;
-    await supabase.from('homework').delete().eq('id', id);
-    await onMutated();
+    setError(null);
+    try {
+      const supabase = getSupabaseClient();
+      const { error: err } = await supabase.from('homework').delete().eq('id', id);
+      if (err) throw err;
+      await onRefresh();
+      await broadcastGroupSync(groupId, 'homework');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка удаления ДЗ');
+    }
   };
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-1.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setFilterMode('upcoming')}
-            className={`touch-target px-3 py-2 rounded-lg text-sm font-semibold border ${
-              filterMode === 'upcoming'
-                ? 'bg-accent text-white border-accent-bright'
-                : 'bg-bg-surface text-ink-secondary border-line'
+            onClick={() => setShowPast(false)}
+            className={`min-h-[44px] px-3.5 rounded-[var(--radius-sm)] text-sm font-semibold border ${
+              !showPast
+                ? 'bg-[var(--accent-primary)] border-[var(--accent-bright)] text-white'
+                : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
             }`}
           >
             Ближайшие
           </button>
           <button
             type="button"
-            onClick={() => setFilterMode('all')}
-            className={`touch-target px-3 py-2 rounded-lg text-sm font-semibold border ${
-              filterMode === 'all'
-                ? 'bg-accent text-white border-accent-bright'
-                : 'bg-bg-surface text-ink-secondary border-line'
+            onClick={() => setShowPast(true)}
+            className={`min-h-[44px] px-3.5 rounded-[var(--radius-sm)] text-sm font-semibold border ${
+              showPast
+                ? 'bg-[var(--accent-primary)] border-[var(--accent-bright)] text-white'
+                : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
             }`}
           >
             Все ДЗ
@@ -141,8 +182,9 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
         {canManage && (
           <button
             type="button"
-            onClick={openCreate}
-            className="touch-target px-3 py-2 rounded-lg bg-accent hover:bg-accent-bright text-white text-sm font-semibold flex items-center gap-1.5"
+            disabled={schedule.length === 0}
+            onClick={openNewHomework}
+            className="min-h-[44px] px-3.5 rounded-[var(--radius-sm)] bg-[var(--accent-primary)] text-white text-sm font-semibold flex items-center gap-1.5 disabled:opacity-50"
           >
             <Plus size={18} />
             <span>Добавить ДЗ</span>
@@ -150,9 +192,16 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
         )}
       </div>
 
+      {error && !editorOpen && (
+        <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--accent-muted)] border border-[var(--accent-primary)] text-sm text-white">
+          {error}
+        </div>
+      )}
+
       {visibleHomework.length === 0 ? (
-        <div className="p-6 rounded-xl bg-bg-surface border border-line text-center text-ink-secondary">
-          Домашних заданий пока нет.
+        <div className="p-6 text-center rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+          <BookOpen size={24} className="mx-auto mb-2 text-[var(--text-muted)]" />
+          <p>Актуальных домашних заданий пока нет.</p>
         </div>
       ) : (
         <div className="space-y-3">
@@ -160,53 +209,58 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
             const lesson = scheduleMap.get(hw.schedule_item_id);
             const author = hw.updated_by ? profileMap.get(hw.updated_by) : null;
             const safeHtml = sanitizeHomeworkHtml(hw.content_html);
-
             return (
               <article
                 key={hw.id}
-                className="p-4 rounded-xl bg-bg-surface border border-line space-y-2.5"
+                className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start justify-between gap-2 pb-2.5 mb-2.5 border-b border-[var(--border-subtle)]">
                   <div className="min-w-0">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent-bright">
-                      <Calendar size={14} />
-                      <span>На {formatRuDate(hw.due_date)}</span>
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-bright)]">
+                      <Calendar size={14} className="shrink-0" />
+                      <span>К {formatDateRu(hw.due_date)}</span>
+                      {lesson && (
+                        <span className="text-[var(--text-muted)]">
+                          • {formatTimeShort(lesson.start_time)}
+                        </span>
+                      )}
                     </div>
-                    <h3 className="text-base font-bold text-ink-primary break-words mt-0.5">
-                      {lesson?.subject || 'Предмет удалён'}
+                    <h3 className="text-base font-bold mt-0.5 break-words">
+                      {lesson ? lesson.subject : 'Предмет удалён'}
                     </h3>
                   </div>
 
                   {canManage && (
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openEdit(hw)}
-                        className="touch-target flex items-center justify-center rounded-lg bg-bg-elevated border border-line text-ink-primary"
                         aria-label="Редактировать ДЗ"
+                        onClick={() => openEditHomework(hw)}
+                        className="min-w-[44px] min-h-[44px] rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center"
                       >
-                        <Pencil size={18} />
+                        <Pencil size={17} />
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDelete(hw.id)}
-                        className="touch-target flex items-center justify-center rounded-lg bg-bg-elevated border border-line text-accent-bright"
                         aria-label="Удалить ДЗ"
+                        onClick={() => void handleDelete(hw.id)}
+                        className="min-w-[44px] min-h-[44px] rounded-[var(--radius-sm)] bg-[var(--accent-muted)] border border-[var(--accent-primary)] flex items-center justify-center text-white"
                       >
-                        <Trash2 size={18} />
+                        <Trash2 size={17} />
                       </button>
                     </div>
                   )}
                 </div>
 
+                {/* Санитизированный HTML контент */}
                 <div
-                  className="hw-content text-sm text-ink-primary bg-bg-primary/70 border border-line rounded-lg p-3 break-words"
+                  className="hw-content"
                   dangerouslySetInnerHTML={{ __html: safeHtml }}
                 />
 
                 {author && (
-                  <div className="text-xs text-ink-muted">
-                    Обновил(а): {author.full_name}
+                  <div className="mt-3 pt-2 border-t border-[var(--border-subtle)] text-xs text-[var(--text-muted)]">
+                    Обновил: {author.full_name}
                   </div>
                 )}
               </article>
@@ -215,42 +269,53 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
         </div>
       )}
 
-      {/* Модальное окно создания / редактирования ДЗ с Rich Text редактором */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/85 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div
-            className="w-full max-w-lg bg-bg-surface border border-line rounded-t-2xl sm:rounded-2xl max-h-[94dvh] overflow-y-auto p-4 sm:p-5"
-            style={{ paddingBottom: 'calc(var(--safe-bottom) + 20px)' }}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-ink-primary">
-                {editingId ? 'Редактировать ДЗ' : 'Новое домашнее задание'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="touch-target flex items-center justify-center rounded-lg bg-bg-elevated text-ink-secondary"
-                aria-label="Закрыть"
-              >
-                <X size={20} />
-              </button>
-            </div>
+      {/* Полноэкранная модалка Rich Text редактора (удобно с экранной клавиатурой) */}
+      {editorOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[var(--bg-primary)] flex flex-col safe-top safe-bottom"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="flex items-center justify-between px-4 py-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] shrink-0">
+            <h3 className="text-base font-bold">
+              {editingId ? 'Редактировать ДЗ' : 'Новое домашнее задание'}
+            </h3>
+            <button
+              type="button"
+              aria-label="Закрыть редактор"
+              onClick={() => setEditorOpen(false)}
+              className="min-w-[44px] min-h-[44px] rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] flex items-center justify-center"
+            >
+              <X size={20} />
+            </button>
+          </div>
 
-            <form onSubmit={handleSave} className="space-y-4">
+          <form
+            onSubmit={handleSave}
+            className="flex-1 overflow-y-auto p-4 space-y-4 max-w-2xl w-full mx-auto"
+          >
+            {error && (
+              <div className="p-3 rounded bg-[var(--accent-muted)] border border-[var(--accent-primary)] text-sm text-white">
+                {error}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-sm text-ink-secondary mb-1">Предмет</label>
+                <label className="block text-sm text-[var(--text-secondary)] mb-1">
+                  Предмет
+                </label>
                 <select
-                  required
                   value={scheduleItemId}
-                  onChange={(e) => handleScheduleChange(e.target.value)}
-                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                  onChange={(e) => handleLessonSelectChange(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-primary)]"
                 >
-                  {schedule.length === 0 && <option value="">Нет предметов в расписании</option>}
                   {schedule.map((s) => {
-                    const dayShort = DAYS_OF_WEEK.find((d) => d.value === s.day_of_week)?.short || '';
+                    const dayShort =
+                      DAYS_OF_WEEK.find((d) => d.id === s.day_of_week)?.short || '';
                     return (
                       <option key={s.id} value={s.id}>
-                        {dayShort} — {s.subject} ({s.start_time.slice(0, 5)})
+                        {dayShort} {formatTimeShort(s.start_time)} — {s.subject}
                       </option>
                     );
                   })}
@@ -258,40 +323,46 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
               </div>
 
               <div>
-                <label className="block text-sm text-ink-secondary mb-1">Дата следующего занятия</label>
+                <label className="block text-sm text-[var(--text-secondary)] mb-1">
+                  Дата занятия (к какому числу)
+                </label>
                 <input
                   type="date"
                   required
                   value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
-                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                  className="w-full min-h-[44px] px-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-primary)]"
                 />
               </div>
+            </div>
 
-              <div>
-                <label className="block text-sm text-ink-secondary mb-1">Текст задания</label>
-                <RichTextEditor
-                  key={editingId || 'new'}
-                  initialHtml={htmlContent}
-                  onChange={setHtmlContent}
-                />
-              </div>
+            <div>
+              <label className="block text-sm text-[var(--text-secondary)] mb-1.5">
+                Текст задания (маркер, цвет, списки, ссылки)
+              </label>
+              <RichTextEditor
+                initialHtml={contentHtml}
+                onChange={setContentHtml}
+              />
+            </div>
 
-              {error && (
-                <div className="p-3 rounded-lg bg-accent-muted border border-accent text-sm text-ink-primary">
-                  {error}
-                </div>
-              )}
-
+            <div className="flex gap-2 pt-2 pb-6">
+              <button
+                type="button"
+                onClick={() => setEditorOpen(false)}
+                className="flex-1 min-h-[48px] rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] font-semibold"
+              >
+                Отмена
+              </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="w-full touch-target py-3 rounded-lg bg-accent hover:bg-accent-bright text-white font-semibold disabled:opacity-50"
+                className="flex-1 min-h-[48px] rounded-[var(--radius-sm)] bg-[var(--accent-primary)] text-white font-semibold disabled:opacity-50"
               >
                 {saving ? 'Сохранение...' : 'Сохранить ДЗ'}
               </button>
-            </form>
-          </div>
+            </div>
+          </form>
         </div>
       )}
     </div>

@@ -1,29 +1,25 @@
-/* ============================================================================
-   Дизайн-токены (легко заменить цветовую схему в одном файле)
-   ============================================================================ */
+/* Дизайн-токены: легко переопределить тему в одном файле */
 :root {
   --bg-primary: #0B0B0D;
   --bg-surface: #141418;
-  --bg-elevated: #1D1D24;
-  --border-color: #2B2B36;
+  --bg-elevated: #1C1C22;
+  --border-subtle: #272730;
+  --border-strong: #3A3A47;
 
   --accent-primary: #D91E2A;
   --accent-bright: #EF233C;
-  --accent-muted: #4A1117;
+  --accent-muted: #3A1015;
 
-  --text-primary: #F8F9FA;
-  --text-secondary: #B8BCC8;
-  --text-muted: #7C8192;
+  --text-primary: #F5F5F7;
+  --text-secondary: #B4B4BE;
+  --text-muted: #7C7C88;
 
   --status-ok: #16A34A;
-  --status-warn: #EAB308;
+  --status-warn: #CA8A04;
   --status-danger: #EF233C;
 
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
-
   --touch-min: 44px;
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
