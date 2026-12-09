@@ -1,13 +1,6 @@
 /**
- * Автоматический синхронизатор расписания КубГУ (cube.nlabs.su) -> Supabase
- * Поддерживает группы РГФ, ФПЛ: 121 (2205), 122 (2295), 123 (2296), 124 (2297), 125 (2298)
- *
- * Запускается бесплатно по расписанию через GitHub Actions (.github/workflows/sync-kubsu.yml)
- * или вручную: node scripts/sync-kubsu.mjs
- *
- * Требуемые переменные окружения:
- *   SUPABASE_URL
- *   SUPABASE_SERVICE_ROLE_KEY
+ * Универсальный синхронизатор расписания КубГУ (cube.nlabs.su) -> Supabase
+ * Работает и с CSS Grid (div), и с HTML-таблицами (table), по координатам колонок и строк.
  */
 
 import { chromium } from 'playwright';
@@ -25,7 +18,6 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-// Официальная сетка звонков КубГУ (fallback, если время не удалось прочитать из ячейки)
 const KUBSU_BELL_SCHEDULE = {
   1: { start: '08:00', end: '09:30' },
   2: { start: '09:40', end: '11:10' },
@@ -35,23 +27,6 @@ const KUBSU_BELL_SCHEDULE = {
   6: { start: '16:40', end: '18:10' },
   7: { start: '18:20', end: '19:50' },
   8: { start: '20:00', end: '21:30' },
-};
-
-const DAY_NAME_TO_NUM = {
-  понедельник: 1,
-  пн: 1,
-  вторник: 2,
-  вт: 2,
-  среда: 3,
-  ср: 3,
-  четверг: 4,
-  чт: 4,
-  пятница: 5,
-  пт: 5,
-  суббота: 6,
-  сб: 6,
-  воскресенье: 7,
-  вс: 7,
 };
 
 function calcDurationMinutes(start, end) {
@@ -68,157 +43,195 @@ function makeExternalKey(dayOfWeek, lessonNumber, subject, lessonType) {
   return `kubsu:d${dayOfWeek}:n${lessonNumber}:${normType}:${normSubj}`;
 }
 
-/**
- * Парсит страницу https://cube.nlabs.su/timetable/groups/<externalId>/lessons?view=calendar
- * Извлекает: день недели, номер пары, время, тип (ЛК/ПР/ЛР), полное название и преподавателя.
- */
 async function scrapeGroupSchedule(page, externalGroupId) {
   const url = `https://cube.nlabs.su/timetable/groups/${externalGroupId}/lessons?view=calendar`;
   console.log(`→ Загрузка ${url}`);
 
   await page.goto(url, { waitUntil: 'networkidle', timeout: 45000 });
-  // Ждём появления таблицы расписания
-  await page.waitForSelector('table', { timeout: 20000 });
-  await page.waitForTimeout(800);
 
-  const rawLessons = await page.evaluate((dayMap) => {
-    const table = document.querySelector('table');
-    if (!table) return [];
+  // Ждём появления сетки расписания (дни недели или время пар), не привязываясь к <table>
+  await page.waitForFunction(
+    () => /понедельник|вторник|08:00|09:40/i.test(document.body?.innerText || ''),
+    { timeout: 30000 }
+  );
+  await page.waitForTimeout(1200);
 
-    // Определяем соответствие индекса столбца -> день недели (1..7)
-    const headerCells = Array.from(table.querySelectorAll('thead th, thead td'));
-    const colToDay = {};
-    headerCells.forEach((cell, idx) => {
-      const txt = (cell.textContent || '').toLowerCase().trim();
-      for (const [key, dayNum] of Object.entries(dayMap)) {
-        if (txt.includes(key)) {
-          colToDay[idx] = dayNum;
-          break;
-        }
-      }
-    });
+  const rawLessons = await page.evaluate(() => {
+    const dayMatchers = [
+      { day: 1, re: /^понедельник\b/i },
+      { day: 2, re: /^вторник\b/i },
+      { day: 3, re: /^среда\b/i },
+      { day: 4, re: /^четверг\b/i },
+      { day: 5, re: /^пятница\b/i },
+      { day: 6, re: /^суббота\b/i },
+      { day: 7, re: /^воскресенье\b/i },
+    ];
 
-    const rows = Array.from(table.querySelectorAll('tbody tr'));
-    const results = [];
+    const slotStarts = [
+      { num: 1, start: '08:00', end: '09:30' },
+      { num: 2, start: '09:40', end: '11:10' },
+      { num: 3, start: '11:40', end: '13:10' },
+      { num: 4, start: '13:20', end: '14:50' },
+      { num: 5, start: '15:00', end: '16:30' },
+      { num: 6, start: '16:40', end: '18:10' },
+      { num: 7, start: '18:20', end: '19:50' },
+      { num: 8, start: '20:00', end: '21:30' },
+    ];
 
-    for (const row of rows) {
-      const cells = Array.from(row.querySelectorAll('th, td'));
-      if (cells.length < 3) continue;
+    const allEls = Array.from(document.querySelectorAll('*'));
 
-      // Первый столбец — номер пары (1..8)
-      const numMatch = (cells[0].textContent || '').match(/\d+/);
-      if (!numMatch) continue;
-      const lessonNumber = parseInt(numMatch[0], 10);
-      if (lessonNumber < 1 || lessonNumber > 12) continue;
-
-      // Второй столбец — время начала и окончания (например, 08:00 09:30)
-      const timeText = cells[1].textContent || '';
-      const timeMatches = timeText.match(/\d{1,2}:\d{2}/g) || [];
-      const startTime = timeMatches[0] ? timeMatches[0].padStart(5, '0') : null;
-      const endTime = timeMatches[1] ? timeMatches[1].padStart(5, '0') : null;
-
-      // Остальные столбцы — дни недели
-      for (let colIdx = 2; colIdx < cells.length; colIdx++) {
-        const dayOfWeek = colToDay[colIdx] || (colIdx - 1);
-        if (dayOfWeek < 1 || dayOfWeek > 7) continue;
-
-        const cell = cells[colIdx];
-        const cellFullText = (cell.textContent || '').replace(/\s+/g, ' ').trim();
-        if (
-          !cellFullText ||
-          /^нет занятий$/i.test(cellFullText) ||
-          /^ксрс$/i.test(cellFullText)
-        ) {
-          continue;
-        }
-
-        // Ищем отдельные карточки занятий внутри ячейки (может быть 1 или 2 подгруппы)
-        const cardCandidates = Array.from(
-          cell.querySelectorAll('[role="button"], button, .cursor-pointer, > div > div')
-        ).filter((el) => {
-          const t = (el.textContent || '').trim();
-          return t.length > 2 && !/^(нет занятий|ксрс)$/i.test(t);
-        });
-
-        // Берём только листовые/верхние карточки, избегая дублей вложенных div
-        const uniqueCards = [];
-        for (const el of cardCandidates) {
-          const isChildOfExisting = uniqueCards.some((parent) => parent.contains(el));
-          if (!isChildOfExisting) {
-            uniqueCards.push(el);
-          }
-        }
-
-        const targets = uniqueCards.length > 0 ? uniqueCards : [cell];
-
-        for (const card of targets) {
-          const rawLines = (card.innerText || card.textContent || '')
-            .split('\n')
-            .map((l) => l.replace(/\s+/g, ' ').trim())
-            .filter(Boolean);
-
-          if (rawLines.length === 0) continue;
-          if (rawLines.length === 1 && /^(нет занятий|ксрс)$/i.test(rawLines[0])) {
-            continue;
-          }
-
-          let lessonType = null;
-          const restLines = [];
-
-          for (const line of rawLines) {
-            if (/^(ЛК|ПР|ЛР|ЭКЗ|ЗАЧ|КОНС)$/i.test(line)) {
-              lessonType = line.toUpperCase();
-            } else if (!/^(нет занятий|ксрс)$/i.test(line)) {
-              restLines.push(line);
-            }
-          }
-
-          if (restLines.length === 0) continue;
-
-          // Определяем преподавателя (обычно строка вида «Фамилия И.О.» или последняя строка)
-          let teacher = null;
-          let subjectParts = [];
-
-          for (let i = 0; i < restLines.length; i++) {
-            const line = restLines[i];
-            const looksLikeTeacher =
-              /^[А-ЯЁA-Z][а-яёa-z-]+\s+[А-ЯЁA-Z]\.\s*[А-ЯЁA-Z]\.?/.test(line) ||
-              (i === restLines.length - 1 && restLines.length >= 2);
-            if (looksLikeTeacher && !teacher) {
-              teacher = line;
-            } else {
-              subjectParts.push(line);
-            }
-          }
-
-          const subject = (subjectParts.join(' ') || restLines[0]).trim();
-          const titleAttr =
-            card.getAttribute('title') ||
-            card.querySelector('[title]')?.getAttribute('title') ||
-            '';
-
-          results.push({
-            day_of_week: dayOfWeek,
-            lesson_number: lessonNumber,
-            start_time: startTime,
-            end_time: endTime,
-            lesson_type: lessonType,
-            subject: titleAttr && titleAttr.length > subject.length ? titleAttr.trim() : subject,
-            teacher: teacher || null,
-            needsModalExpand: subject.endsWith('...') || subject.endsWith('…'),
-          });
+    // 1. Находим колонки дней недели по их координатам X
+    const dayCols = [];
+    for (const dm of dayMatchers) {
+      const matches = allEls.filter((el) => {
+        if (el.children.length > 2) return false;
+        const txt = (el.innerText || '').trim();
+        return dm.re.test(txt) && txt.length < 40;
+      });
+      if (matches.length > 0) {
+        const best = matches.sort(
+          (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top
+        )[0];
+        const r = best.getBoundingClientRect();
+        if (r.width > 40) {
+          dayCols.push({ day: dm.day, left: r.left, right: r.right, cx: (r.left + r.right) / 2 });
         }
       }
     }
 
-    return results;
-  }, DAY_NAME_TO_NUM);
+    // 2. Находим строки пар (1..8) по времени начала (08:00..20:00) и их координатам Y
+    const lessonRows = [];
+    for (const slot of slotStarts) {
+      const matches = allEls.filter((el) => {
+        if (el.children.length > 3) return false;
+        const txt = (el.innerText || '').trim();
+        return txt.includes(slot.start) && txt.length < 30;
+      });
+      if (matches.length > 0) {
+        // Берём самый левый элемент (столбец времени)
+        const best = matches.sort(
+          (a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left
+        )[0];
+        const r = best.getBoundingClientRect();
+        lessonRows.push({
+          num: slot.num,
+          start: slot.start,
+          end: slot.end,
+          top: r.top,
+          bottom: r.bottom,
+          cy: (r.top + r.bottom) / 2,
+        });
+      }
+    }
 
-  // Нормализация времени и дедупликация
+    if (dayCols.length === 0 || lessonRows.length === 0) {
+      return {
+        debug: {
+          dayColsCount: dayCols.length,
+          lessonRowsCount: lessonRows.length,
+          snippet: (document.body?.innerText || '').slice(0, 400),
+        },
+        items: [],
+      };
+    }
+
+    const minX = Math.min(...dayCols.map((c) => c.left)) - 15;
+    const minY = Math.min(...lessonRows.map((r) => r.top)) - 30;
+
+    // 3. Ищем карточки занятий внутри сетки (содержат бейдж ЛК/ПР/ЛР или кликабельный блок)
+    const cardEls = allEls.filter((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 60 || r.height < 28 || r.width > 420 || r.height > 260) return false;
+      if (r.left < minX || r.top < minY) return false;
+      const txt = (el.innerText || '').trim();
+      if (!txt || /^(нет занятий|ксрс)$/i.test(txt)) return false;
+      // Карточка содержит тип занятия (ЛК/ПР/ЛР/...) и название
+      return /\b(ЛК|ПР|ЛР|ЭКЗ|ЗАЧ|КОНС)\b/.test(txt);
+    });
+
+    // Оставляем самые компактные (внутренние) карточки, чтобы не дублировать контейнеры
+    const leafCards = cardEls.filter(
+      (el) => !cardEls.some((other) => other !== el && el.contains(other))
+    );
+
+    const items = [];
+    for (const card of leafCards) {
+      const r = card.getBoundingClientRect();
+      const cx = (r.left + r.right) / 2;
+      const cy = (r.top + r.bottom) / 2;
+
+      // Ближайший день недели по X
+      const nearestCol = dayCols.reduce((best, col) =>
+        Math.abs(col.cx - cx) < Math.abs(best.cx - cx) ? col : best
+      );
+
+      // Ближайший номер пары по Y
+      const nearestRow = lessonRows.reduce((best, row) =>
+        Math.abs(row.cy - cy) < Math.abs(best.cy - cy) ? row : best
+      );
+
+      const rawLines = (card.innerText || '')
+        .split('\n')
+        .map((l) => l.replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+
+      let lessonType = null;
+      const restLines = [];
+      for (const line of rawLines) {
+        if (/^(ЛК|ПР|ЛР|ЭКЗ|ЗАЧ|КОНС)$/i.test(line)) {
+          lessonType = line.toUpperCase();
+        } else if (!/^(нет занятий|ксрс)$/i.test(line)) {
+          restLines.push(line);
+        }
+      }
+
+      if (restLines.length === 0) continue;
+
+      let teacher = null;
+      const subjectParts = [];
+      for (let i = 0; i < restLines.length; i++) {
+        const line = restLines[i];
+        const looksLikeTeacher =
+          /^[А-ЯЁA-Z][а-яёa-z-]+\s+[А-ЯЁA-Z]\.\s*[А-ЯЁA-Z]\.?/.test(line) ||
+          (i === restLines.length - 1 && restLines.length >= 2);
+        if (looksLikeTeacher && !teacher) {
+          teacher = line;
+        } else {
+          subjectParts.push(line);
+        }
+      }
+
+      const subject = (subjectParts.join(' ') || restLines[0]).trim();
+      const titleAttr =
+        card.getAttribute('title') ||
+        card.querySelector('[title]')?.getAttribute('title') ||
+        '';
+
+      items.push({
+        day_of_week: nearestCol.day,
+        lesson_number: nearestRow.num,
+        start_time: nearestRow.start,
+        end_time: nearestRow.end,
+        lesson_type: lessonType,
+        subject: titleAttr && titleAttr.length > subject.length ? titleAttr.trim() : subject,
+        teacher: teacher || null,
+      });
+    }
+
+    return {
+      debug: { dayColsCount: dayCols.length, lessonRowsCount: lessonRows.length },
+      items,
+    };
+  });
+
+  if (rawLessons.items.length === 0) {
+    console.log('Диагностика страницы:', JSON.stringify(rawLessons.debug));
+  }
+
   const seenKeys = new Set();
   const normalized = [];
 
-  for (const item of rawLessons) {
+  for (const item of rawLessons.items) {
     const fallback = KUBSU_BELL_SCHEDULE[item.lesson_number] || {
       start: '08:00',
       end: '09:30',
@@ -265,7 +278,6 @@ async function syncGroupToSupabase(group, scrapedLessons) {
 
   const incomingKeys = new Set(scrapedLessons.map((l) => l.external_key));
 
-  // 1. Upsert актуальных пар (сохраняем id существующих записей -> ДЗ и посещаемость не теряются!)
   if (scrapedLessons.length > 0) {
     const rowsToUpsert = scrapedLessons.map((l) => ({
       group_id: group.id,
@@ -279,8 +291,6 @@ async function syncGroupToSupabase(group, scrapedLessons) {
     if (upsertErr) throw upsertErr;
   }
 
-  // 2. Удаляем только те kubsu-пары, которых больше нет в расписании на сайте
-  //    (пары с source = 'manual', добавленные старостой вручную, не трогаем)
   const staleIds = (existingRows || [])
     .filter((r) => r.external_key && !incomingKeys.has(r.external_key))
     .map((r) => r.id);
@@ -293,7 +303,6 @@ async function syncGroupToSupabase(group, scrapedLessons) {
     if (delErr) throw delErr;
   }
 
-  // 3. Обновляем метку времени последней синхронизации
   await supabase
     .from('groups')
     .update({ last_synced_at: new Date().toISOString() })
