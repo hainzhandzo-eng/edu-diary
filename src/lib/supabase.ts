@@ -2,13 +2,8 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { AuthSession } from '../types/database';
 
-const SUPABASE_URL =
-  (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() ||
-  'https://vgkfvxvdcovlamqtdvzv.supabase.co';
-const SUPABASE_ANON_KEY =
-  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZna2Z2eHZkY292bGFtcXRkdnp2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3NDE5OTYsImV4cCI6MjExMjMxNzk5Nn0.Dm3EP34-9SP8SifSoYpd_AYltKY2Ljl-9lSdqvLphaU';
-
+const SUPABASE_URL = 'https://vgkfvxvdcovlamqtdvzv.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZna2Z2eHZkY292bGFtcXRkdnp2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3NDE5OTYsImV4cCI6MjExMjMxNzk5Nn0.Dm3EP34-9SP8SifSoYpd_AYltKY2Ljl-9lSdqvLphaU';
 const STORAGE_AUTH_SESSION = 'edu_diary_auth_session_v2';
 const STORAGE_ADMIN_GROUP_ID = 'edu_diary_admin_active_group_v2';
 
