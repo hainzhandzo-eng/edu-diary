@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { AuthSession } from '../types/database';
 
