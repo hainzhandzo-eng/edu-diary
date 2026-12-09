@@ -1,5 +1,15 @@
-import React, { useState } from 'react';
-import { Plus, Pencil, Trash2, Clock, MapPin, User, X } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  Clock,
+  MapPin,
+  User,
+  X,
+  SlidersHorizontal,
+  RefreshCw,
+} from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ScheduleItem } from '../types/database';
 import {
@@ -18,6 +28,14 @@ interface ScheduleTabProps {
   canEdit: boolean;
   onMutated: () => Promise<void>;
 }
+
+type ScheduleMode = 'manual' | 'auto';
+
+type ExtendedScheduleItem = ScheduleItem & {
+  source?: string | null;
+  lesson_number?: number | null;
+  lesson_type?: string | null;
+};
 
 interface FormState {
   id?: string;
@@ -40,6 +58,13 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   onMutated,
 }) => {
   const [selectedDay, setSelectedDay] = useState<number>(getTodayDayOfWeek());
+  const [scheduleMode, setScheduleMode] = useState<ScheduleMode>('manual');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [canSwitchMode, setCanSwitchMode] = useState<boolean>(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [switchingMode, setSwitchingMode] = useState<boolean>(false);
+  const [modeError, setModeError] = useState<string | null>(null);
+
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -53,12 +78,66 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     room: '',
   });
 
-  const dayItems = items
+  const loadScheduleSettings = useCallback(async () => {
+    const { data, error } = await supabase.rpc('get_group_schedule_settings', {
+      p_group_id: groupId,
+    });
+    if (!error && data) {
+      setScheduleMode(data.schedule_mode === 'auto' ? 'auto' : 'manual');
+      setLastSyncedAt(data.last_synced_at ?? null);
+      setCanSwitchMode(Boolean(data.can_switch));
+    }
+  }, [supabase, groupId]);
+
+  useEffect(() => {
+    void loadScheduleSettings();
+  }, [loadScheduleSettings]);
+
+  const handleModeSwitch = async (nextMode: ScheduleMode) => {
+    if (!canSwitchMode || nextMode === scheduleMode) return;
+    setSwitchingMode(true);
+    setModeError(null);
+    const { data, error } = await supabase.rpc('set_group_schedule_mode', {
+      p_group_id: groupId,
+      p_mode: nextMode,
+    });
+    setSwitchingMode(false);
+    if (error) {
+      setModeError(error.message);
+      return;
+    }
+    if (!data?.ok) {
+      setModeError(data?.error || 'Не удалось переключить режим');
+      return;
+    }
+    setScheduleMode(nextMode);
+    await loadScheduleSettings();
+    await onMutated();
+  };
+
+  const extItems = items as ExtendedScheduleItem[];
+  const visibleItems =
+    scheduleMode === 'auto'
+      ? extItems.filter((i) => i.source === 'kubsu')
+      : extItems.filter((i) => i.source !== 'kubsu');
+
+  // Если в текущем режиме пусто, но в базе есть пары (например, только что переключили),
+  // показываем доступные пары, чтобы экран не выглядел сломанным до первой синхронизации
+  const effectiveItems = visibleItems.length > 0 ? visibleItems : extItems;
+
+  const canModifyManual = canEdit && scheduleMode === 'manual';
+
+  const dayItems = effectiveItems
     .filter((i) => i.day_of_week === selectedDay)
-    .sort((a, b) => a.start_time.localeCompare(b.start_time));
+    .sort((a, b) => {
+      const nA = a.lesson_number ?? 99;
+      const nB = b.lesson_number ?? 99;
+      if (nA !== nB) return nA - nB;
+      return a.start_time.localeCompare(b.start_time);
+    });
 
   const openCreate = () => {
-    if (!canEdit) return;
+    if (!canModifyManual) return;
     setFormError(null);
     setForm({
       day_of_week: selectedDay,
@@ -73,7 +152,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   };
 
   const openEdit = (item: ScheduleItem) => {
-    if (!canEdit) return;
+    if (!canModifyManual) return;
     setFormError(null);
     const start = formatTimeShort(item.start_time);
     const end = formatTimeShort(item.end_time);
@@ -148,7 +227,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit) return;
+    if (!canModifyManual) return;
 
     if (!form.subject.trim()) {
       setFormError('Укажите название предмета');
@@ -189,7 +268,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           .update(payload)
           .eq('id', form.id)
           .eq('group_id', groupId)
-      : await supabase.from('schedule_items').insert(payload);
+      : await supabase.from('schedule_items').insert({ ...payload, source: 'manual' });
 
     setSaving(false);
     if (res.error) {
@@ -203,7 +282,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   };
 
   const handleDelete = async (id: string) => {
-    if (!canEdit) return;
+    if (!canModifyManual) return;
     if (
       !window.confirm(
         'Удалить эту пару из расписания? Связанные ДЗ и отметки посещаемости тоже будут удалены.',
@@ -217,6 +296,85 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   return (
     <div className="space-y-4">
+      {/* Настройки расписания: переключение доступно ТОЛЬКО Старосте и Администратору */}
+      {canSwitchMode && (
+        <div className="rounded-xl bg-bg-surface border border-line overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((v) => !v)}
+            className="w-full touch-target px-4 py-3 flex items-center justify-between gap-2 text-left"
+          >
+            <span className="inline-flex items-center gap-2 text-sm font-bold text-ink-primary">
+              <SlidersHorizontal size={16} className="text-accent-bright" />
+              <span>Настройки расписания</span>
+            </span>
+            <span className="text-xs px-2.5 py-1 rounded-md bg-accent-muted border border-accent text-accent-bright font-semibold">
+              {scheduleMode === 'auto' ? 'Автозаполнение' : 'Ручной режим'}
+            </span>
+          </button>
+
+          {settingsOpen && (
+            <div className="px-4 pb-4 pt-2 border-t border-line space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={switchingMode}
+                  onClick={() => void handleModeSwitch('manual')}
+                  className={`touch-target px-3 py-2 rounded-lg text-sm font-semibold border ${
+                    scheduleMode === 'manual'
+                      ? 'bg-accent text-white border-accent-bright'
+                      : 'bg-bg-elevated text-ink-secondary border-line'
+                  }`}
+                >
+                  Ручной режим
+                </button>
+                <button
+                  type="button"
+                  disabled={switchingMode}
+                  onClick={() => void handleModeSwitch('auto')}
+                  className={`touch-target px-3 py-2 rounded-lg text-sm font-semibold border ${
+                    scheduleMode === 'auto'
+                      ? 'bg-accent text-white border-accent-bright'
+                      : 'bg-bg-elevated text-ink-secondary border-line'
+                  }`}
+                >
+                  Автозаполнение
+                </button>
+              </div>
+              <p className="text-xs text-ink-secondary leading-relaxed">
+                {scheduleMode === 'manual'
+                  ? 'Ручной режим (по умолчанию): пары, время, преподаватели и аудитории вводятся вручную. Автосинхронизация с cube.nlabs.su не перезаписывает эту группу.'
+                  : 'Режим автозаполнения: расписание (название пар, порядок, время и преподаватели) автоматически подгружается с cube.nlabs.su.'}
+              </p>
+              {modeError && (
+                <div className="p-2.5 rounded-lg bg-accent-muted border border-accent text-xs text-ink-primary">
+                  {modeError}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {scheduleMode === 'auto' && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-bg-surface border border-line flex items-center justify-between gap-2 text-xs text-ink-secondary">
+          <span className="inline-flex items-center gap-1.5">
+            <RefreshCw size={14} className="text-accent-bright shrink-0" />
+            <span>Автозаполнение с cube.nlabs.su</span>
+          </span>
+          {lastSyncedAt && (
+            <span className="text-ink-muted shrink-0">
+              {new Date(lastSyncedAt).toLocaleString('ru-RU', {
+                day: '2-digit',
+                month: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Переключатель дней недели */}
       <div className="grid grid-cols-7 gap-1">
         {DAYS_OF_WEEK.map((d) => {
@@ -242,7 +400,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         <h2 className="text-lg font-bold text-ink-primary">
           {DAYS_OF_WEEK.find((d) => d.value === selectedDay)?.full}
         </h2>
-        {canEdit && (
+        {canModifyManual && (
           <button
             type="button"
             onClick={openCreate}
@@ -266,8 +424,13 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               className="p-4 rounded-xl bg-bg-surface border border-line flex items-start justify-between gap-3"
             >
               <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex items-center gap-2 text-xs font-semibold text-accent-bright">
-                  <span>Пара №{idx + 1}</span>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-accent-bright">
+                  <span>Пара №{item.lesson_number ?? idx + 1}</span>
+                  {item.lesson_type && (
+                    <span className="px-1.5 py-0.5 rounded bg-bg-elevated border border-line text-ink-primary">
+                      {item.lesson_type}
+                    </span>
+                  )}
                   <span>•</span>
                   <span className="inline-flex items-center gap-1">
                     <Clock size={14} />
@@ -292,7 +455,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                 )}
               </div>
 
-              {canEdit && (
+              {canModifyManual && (
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
@@ -317,8 +480,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         </div>
       )}
 
-      {/* Модальное окно создания / редактирования пары (только для canEdit) */}
-      {modalOpen && canEdit && (
+      {/* Модальное окно создания / редактирования пары (только в ручном режиме) */}
+      {modalOpen && canModifyManual && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div
             className="w-full max-w-md bg-bg-surface border border-line rounded-t-2xl sm:rounded-2xl max-h-[92dvh] overflow-y-auto p-5"
@@ -415,7 +578,6 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                   </div>
                 </div>
 
-                {/* Быстрый выбор длительности пары */}
                 <div className="flex items-center gap-1.5">
                   <span className="text-xs text-ink-muted mr-1">Быстро:</span>
                   {QUICK_DURATIONS.map((m) => (
