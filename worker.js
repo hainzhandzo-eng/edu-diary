@@ -14,6 +14,7 @@ const DAYS = {
 
 const MAIN_MENU = {
   keyboard: [
+    [{ text: '📱 Открыть дневник', web_app: { url: 'https://edu-diary.hainzhandzo.workers.dev' } }],
     [{ text: '📅 Пары сегодня' }, { text: '🗓 Пары завтра' }],
     [{ text: '📆 Вся неделя' }, { text: '📚 Ближайшие ДЗ' }],
     [{ text: '🔄 Сменить группу' }],
