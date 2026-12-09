@@ -1,67 +1,82 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { AuthSession } from '../types/database';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string;
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
+const SUPABASE_URL =
+  (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() ||
+  'https://vgkfvxvdcovlamqtdvzv.supabase.co';
+const SUPABASE_ANON_KEY =
+  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ||
+  'ВСТАВЬТЕ_ВАШ_ANON_КЛЮЧ_eyJ...';
 
-if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-  console.error('Отсутствуют VITE_SUPABASE_URL или VITE_SUPABASE_ANON_KEY в .env');
-}
+const STORAGE_AUTH_SESSION = 'edu_diary_auth_session_v2';
+const STORAGE_ADMIN_GROUP_ID = 'edu_diary_admin_active_group_v2';
 
-const STORAGE_GROUP_SESSION = 'edu_diary_group_session_v1';
-const STORAGE_ADMIN_TOKEN = 'edu_diary_admin_token_v1';
-const STORAGE_PROFILE_ID = 'edu_diary_profile_id_v1';
-
-export function loadGroupSession(): { token: string; group_id: string; group_name: string } | null {
+export function loadAuthSession(): AuthSession | null {
   try {
-    const raw = localStorage.getItem(STORAGE_GROUP_SESSION);
-    return raw ? JSON.parse(raw) : null;
+    const raw = localStorage.getItem(STORAGE_AUTH_SESSION);
+    return raw ? (JSON.parse(raw) as AuthSession) : null;
   } catch {
     return null;
   }
 }
 
-export function saveGroupSession(session: { token: string; group_id: string; group_name: string } | null): void {
+export function saveAuthSession(session: AuthSession | null): void {
   if (!session) {
-    localStorage.removeItem(STORAGE_GROUP_SESSION);
+    localStorage.removeItem(STORAGE_AUTH_SESSION);
   } else {
-    localStorage.setItem(STORAGE_GROUP_SESSION, JSON.stringify(session));
+    localStorage.setItem(STORAGE_AUTH_SESSION, JSON.stringify(session));
   }
 }
 
-export function loadAdminToken(): string | null {
-  return sessionStorage.getItem(STORAGE_ADMIN_TOKEN);
+export function loadAdminActiveGroupId(): string | null {
+  return localStorage.getItem(STORAGE_ADMIN_GROUP_ID);
 }
 
-export function saveAdminToken(token: string | null): void {
-  if (!token) {
-    sessionStorage.removeItem(STORAGE_ADMIN_TOKEN);
+export function saveAdminActiveGroupId(groupId: string | null): void {
+  if (!groupId) {
+    localStorage.removeItem(STORAGE_ADMIN_GROUP_ID);
   } else {
-    sessionStorage.setItem(STORAGE_ADMIN_TOKEN, token);
+    localStorage.setItem(STORAGE_ADMIN_GROUP_ID, groupId);
   }
 }
 
-export function loadProfileId(): string | null {
-  return localStorage.getItem(STORAGE_PROFILE_ID);
-}
-
-export function saveProfileId(id: string | null): void {
-  if (!id) {
-    localStorage.removeItem(STORAGE_PROFILE_ID);
-  } else {
-    localStorage.setItem(STORAGE_PROFILE_ID, id);
+export function getClientDeviceLabel(): string {
+  try {
+    const ua = navigator.userAgent || '';
+    const isTg = Boolean((window as unknown as { Telegram?: { WebApp?: unknown } }).Telegram?.WebApp);
+    const os = /iPhone|iPad|iPod/i.test(ua)
+      ? 'iOS'
+      : /Android/i.test(ua)
+        ? 'Android'
+        : /Windows/i.test(ua)
+          ? 'Windows'
+          : /Mac OS X/i.test(ua)
+            ? 'macOS'
+            : /Linux/i.test(ua)
+              ? 'Linux'
+              : 'Устройство';
+    const browser = isTg
+      ? 'Telegram Mini App'
+      : /Edg/i.test(ua)
+        ? 'Edge'
+        : /Chrome/i.test(ua)
+          ? 'Chrome'
+          : /Safari/i.test(ua)
+            ? 'Safari'
+            : /Firefox/i.test(ua)
+              ? 'Firefox'
+              : 'Браузер';
+    return `${os} • ${browser}`;
+  } catch {
+    return 'Веб-браузер';
   }
 }
 
-/**
- * Создаёт клиент Supabase с динамическими заголовками x-group-token и x-admin-token
- * для строгой RLS-изоляции по group_id на сервере PostgreSQL.
- */
-export function createScopedSupabase(groupToken?: string | null, adminToken?: string | null): SupabaseClient {
+export function createScopedSupabase(authToken?: string | null): SupabaseClient {
   const headers: Record<string, string> = {};
-  if (groupToken) headers['x-group-token'] = groupToken;
-  if (adminToken) headers['x-admin-token'] = adminToken;
+  if (authToken) headers['x-auth-token'] = authToken;
 
-  return createClient(SUPABASE_URL || 'https://placeholder.supabase.co', SUPABASE_ANON_KEY || 'placeholder', {
+  return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     global: { headers },
     auth: { persistSession: false, autoRefreshToken: false },
   });
