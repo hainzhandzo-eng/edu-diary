@@ -2,7 +2,14 @@ import React, { useState } from 'react';
 import { Plus, Pencil, Trash2, Clock, MapPin, X } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ScheduleItem } from '../types/database';
-import { DAYS_OF_WEEK, computeDurationMinutes, computeEndTime, formatTimeShort, getTodayDayOfWeek } from '../lib/time';
+import {
+  DAYS_OF_WEEK,
+  DEFAULT_LESSON_DURATION,
+  computeDurationMinutes,
+  computeEndTime,
+  formatTimeShort,
+  getTodayDayOfWeek,
+} from '../lib/time';
 
 interface ScheduleTabProps {
   supabase: SupabaseClient;
@@ -17,10 +24,12 @@ interface FormState {
   day_of_week: number;
   subject: string;
   start_time: string;
-  duration_minutes: number;
+  duration_input: string;
   end_time: string;
   room: string;
 }
+
+const QUICK_DURATIONS = [45, 80, 90];
 
 export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   supabase,
@@ -37,8 +46,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     day_of_week: selectedDay,
     subject: '',
     start_time: '09:00',
-    duration_minutes: 90,
-    end_time: '10:30',
+    duration_input: String(DEFAULT_LESSON_DURATION),
+    end_time: computeEndTime('09:00', DEFAULT_LESSON_DURATION),
     room: '',
   });
 
@@ -47,63 +56,115 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     .sort((a, b) => a.start_time.localeCompare(b.start_time));
 
   const openCreate = () => {
+    if (!canEdit) return;
     setFormError(null);
     setForm({
       day_of_week: selectedDay,
       subject: '',
       start_time: '09:00',
-      duration_minutes: 90,
-      end_time: computeEndTime('09:00', 90),
+      duration_input: String(DEFAULT_LESSON_DURATION),
+      end_time: computeEndTime('09:00', DEFAULT_LESSON_DURATION),
       room: '',
     });
     setModalOpen(true);
   };
 
   const openEdit = (item: ScheduleItem) => {
+    if (!canEdit) return;
     setFormError(null);
+    const start = formatTimeShort(item.start_time);
+    const end = formatTimeShort(item.end_time);
+    const dur = item.duration_minutes || computeDurationMinutes(start, end);
     setForm({
       id: item.id,
       day_of_week: item.day_of_week,
       subject: item.subject,
-      start_time: formatTimeShort(item.start_time),
-      duration_minutes: item.duration_minutes,
-      end_time: formatTimeShort(item.end_time),
+      start_time: start,
+      duration_input: String(dur),
+      end_time: end,
       room: item.room || '',
     });
     setModalOpen(true);
   };
 
   const handleStartChange = (newStart: string) => {
-    setForm((prev) => ({
-      ...prev,
-      start_time: newStart,
-      end_time: computeEndTime(newStart, prev.duration_minutes),
-    }));
+    setForm((prev) => {
+      const parsedDur = parseInt(prev.duration_input, 10);
+      const safeDur =
+        !Number.isNaN(parsedDur) && parsedDur >= 1 ? parsedDur : DEFAULT_LESSON_DURATION;
+      return {
+        ...prev,
+        start_time: newStart,
+        end_time: newStart.includes(':') ? computeEndTime(newStart, safeDur) : prev.end_time,
+      };
+    });
   };
 
- const handleDurationChange = (rawVal: string) => {
-    const mins = Math.max(1, parseInt(rawVal || '0', 10) || 1);
+  const handleDurationChange = (rawVal: string) => {
+    const cleaned = rawVal.replace(/[^\d]/g, '').slice(0, 3);
+    setForm((prev) => {
+      const parsed = parseInt(cleaned, 10);
+      if (Number.isNaN(parsed) || parsed < 1) {
+        return { ...prev, duration_input: cleaned };
+      }
+      const clamped = Math.min(480, parsed);
+      return {
+        ...prev,
+        duration_input: String(clamped),
+        end_time: prev.start_time.includes(':')
+          ? computeEndTime(prev.start_time, clamped)
+          : prev.end_time,
+      };
+    });
+  };
+
+  const handleDurationPreset = (mins: number) => {
     setForm((prev) => ({
       ...prev,
-      duration_minutes: mins,
-      end_time: computeEndTime(prev.start_time, mins),
+      duration_input: String(mins),
+      end_time: prev.start_time.includes(':')
+        ? computeEndTime(prev.start_time, mins)
+        : prev.end_time,
     }));
   };
 
   const handleEndChange = (newEnd: string) => {
-    setForm((prev) => ({
-      ...prev,
-      end_time: newEnd,
-      duration_minutes: computeDurationMinutes(prev.start_time, newEnd),
-    }));
+    setForm((prev) => {
+      if (!newEnd.includes(':') || !prev.start_time.includes(':')) {
+        return { ...prev, end_time: newEnd };
+      }
+      const mins = computeDurationMinutes(prev.start_time, newEnd);
+      return {
+        ...prev,
+        end_time: newEnd,
+        duration_input: String(mins),
+      };
+    });
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEdit) return;
+
     if (!form.subject.trim()) {
       setFormError('Укажите название предмета');
       return;
     }
+    if (!form.start_time || !form.start_time.includes(':')) {
+      setFormError('Укажите время начала пары');
+      return;
+    }
+
+    const parsedDur = parseInt(form.duration_input, 10);
+    const finalDuration =
+      !Number.isNaN(parsedDur) && parsedDur >= 5
+        ? Math.min(480, parsedDur)
+        : DEFAULT_LESSON_DURATION;
+    const finalEnd =
+      form.end_time && form.end_time.includes(':')
+        ? form.end_time
+        : computeEndTime(form.start_time, finalDuration);
+
     setSaving(true);
     setFormError(null);
 
@@ -112,13 +173,17 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       day_of_week: form.day_of_week,
       subject: form.subject.trim(),
       start_time: form.start_time,
-      duration_minutes: form.duration_minutes,
-      end_time: form.end_time,
+      duration_minutes: finalDuration,
+      end_time: finalEnd,
       room: form.room.trim() || null,
     };
 
     const res = form.id
-      ? await supabase.from('schedule_items').update(payload).eq('id', form.id)
+      ? await supabase
+          .from('schedule_items')
+          .update(payload)
+          .eq('id', form.id)
+          .eq('group_id', groupId)
       : await supabase.from('schedule_items').insert(payload);
 
     setSaving(false);
@@ -133,16 +198,21 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm('Удалить эту пару из расписания? Связанные ДЗ и отметки посещаемости тоже будут удалены.')) {
+    if (!canEdit) return;
+    if (
+      !window.confirm(
+        'Удалить эту пару из расписания? Связанные ДЗ и отметки посещаемости тоже будут удалены.',
+      )
+    ) {
       return;
     }
-    await supabase.from('schedule_items').delete().eq('id', id);
+    await supabase.from('schedule_items').delete().eq('id', id).eq('group_id', groupId);
     await onMutated();
   };
 
   return (
     <div className="space-y-4">
-      {/* Переключатель дней недели (7 кнопок, >= 44px, без скролла и анимаций) */}
+      {/* Переключатель дней недели */}
       <div className="grid grid-cols-7 gap-1">
         {DAYS_OF_WEEK.map((d) => {
           const active = selectedDay === d.value;
@@ -196,10 +266,13 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                   <span>•</span>
                   <span className="inline-flex items-center gap-1">
                     <Clock size={14} />
-                    {formatTimeShort(item.start_time)} – {formatTimeShort(item.end_time)} ({item.duration_minutes} мин)
+                    {formatTimeShort(item.start_time)} – {formatTimeShort(item.end_time)} (
+                    {item.duration_minutes} мин)
                   </span>
                 </div>
-                <div className="text-base font-bold text-ink-primary break-words">{item.subject}</div>
+                <div className="text-base font-bold text-ink-primary break-words">
+                  {item.subject}
+                </div>
                 {item.room && (
                   <div className="mt-1 text-xs text-ink-secondary inline-flex items-center gap-1">
                     <MapPin size={14} />
@@ -233,8 +306,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         </div>
       )}
 
-      {/* Модальное окно создания / редактирования пары */}
-      {modalOpen && (
+      {/* Модальное окно создания / редактирования пары (только для canEdit) */}
+      {modalOpen && canEdit && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div
             className="w-full max-w-md bg-bg-surface border border-line rounded-t-2xl sm:rounded-2xl max-h-[92dvh] overflow-y-auto p-5"
@@ -282,43 +355,66 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-xs text-ink-secondary mb-1">Начало</label>
-                  <input
-                    type="time"
-                    required
-                    value={form.start_time}
-                    onChange={(e) => handleStartChange(e.target.value)}
-                    className="w-full min-h-[44px] px-2 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
-                  />
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-xs text-ink-secondary mb-1">Начало</label>
+                    <input
+                      type="time"
+                      required
+                      value={form.start_time}
+                      onChange={(e) => handleStartChange(e.target.value)}
+                      className="w-full min-h-[44px] px-2 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-ink-secondary mb-1">Длит. (мин)</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      value={form.duration_input}
+                      onChange={(e) => handleDurationChange(e.target.value)}
+                      placeholder="80"
+                      className="w-full min-h-[44px] px-2 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-ink-secondary mb-1">Окончание</label>
+                    <input
+                      type="time"
+                      required
+                      value={form.end_time}
+                      onChange={(e) => handleEndChange(e.target.value)}
+                      className="w-full min-h-[44px] px-2 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs text-ink-secondary mb-1">Длит. (мин)</label>
-                  <input
-                    type="number"
-                    min={5}
-                    max={480}
-                    required
-                    value={form.duration_minutes}
-                   onChange={(e) => handleEndChange(e.target.value)}
-                    className="w-full min-h-[44px] px-2 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-ink-secondary mb-1">Окончание</label>
-                  <input
-                    type="time"
-                    required
-                    value={form.end_time}
-                    onChange={(e) => setForm({ ...form, end_time: e.target.value })}
-                    className="w-full min-h-[44px] px-2 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
-                  />
+
+                {/* Быстрый выбор длительности пары */}
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-ink-muted mr-1">Быстро:</span>
+                  {QUICK_DURATIONS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => handleDurationPreset(m)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
+                        form.duration_input === String(m)
+                          ? 'bg-accent text-white border-accent-bright'
+                          : 'bg-bg-elevated text-ink-secondary border-line'
+                      }`}
+                    >
+                      {m} мин
+                    </button>
+                  ))}
                 </div>
               </div>
 
               <div>
-                <label className="block text-sm text-ink-secondary mb-1">Аудитория (необязательно)</label>
+                <label className="block text-sm text-ink-secondary mb-1">
+                  Аудитория (необязательно)
+                </label>
                 <input
                   type="text"
                   value={form.room}

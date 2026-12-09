@@ -1,3 +1,5 @@
+export const DEFAULT_LESSON_DURATION = 80;
+
 export const DAYS_OF_WEEK: { value: number; short: string; full: string }[] = [
   { value: 1, short: 'Пн', full: 'Понедельник' },
   { value: 2, short: 'Вт', full: 'Вторник' },
@@ -24,21 +26,32 @@ export function formatTimeShort(t: string): string {
 export function computeEndTime(startTime: string, durationMinutes: number): string {
   const parts = startTime.split(':').map(Number);
   if (parts.length < 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) {
-    return '10:30';
+    return '10:20';
   }
-  const totalMins = (parts[0] * 60 + parts[1] + Math.max(1, durationMinutes)) % (24 * 60);
+  const safeDur = Math.max(1, Math.min(480, Math.round(durationMinutes || DEFAULT_LESSON_DURATION)));
+  const totalMins = (parts[0] * 60 + parts[1] + safeDur) % (24 * 60);
   const hh = String(Math.floor(totalMins / 60)).padStart(2, '0');
   const mm = String(totalMins % 60).padStart(2, '0');
   return `${hh}:${mm}`;
 }
-/** Вычисляет длительность в минутах между startTime и endTime (HH:MM) */
+
+/** Пересчитывает длительность в минутах из start_time и end_time (HH:MM) */
 export function computeDurationMinutes(startTime: string, endTime: string): number {
   const s = startTime.split(':').map(Number);
   const e = endTime.split(':').map(Number);
-  if (s.length < 2 || e.length < 2 || s.some(Number.isNaN) || e.some(Number.isNaN)) {
-    return 90;
+  if (
+    s.length < 2 ||
+    e.length < 2 ||
+    Number.isNaN(s[0]) ||
+    Number.isNaN(s[1]) ||
+    Number.isNaN(e[0]) ||
+    Number.isNaN(e[1])
+  ) {
+    return DEFAULT_LESSON_DURATION;
   }
-  let diff = e[0] * 60 + e[1] - (s[0] * 60 + s[1]);
+  const startTotal = s[0] * 60 + s[1];
+  const endTotal = e[0] * 60 + e[1];
+  let diff = endTotal - startTotal;
   if (diff <= 0) diff += 24 * 60;
   return Math.max(1, Math.min(480, diff));
 }
