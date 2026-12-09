@@ -1,6 +1,6 @@
 /**
- * Универсальный синхронизатор расписания КубГУ (cube.nlabs.su) -> Supabase
- * Работает и с CSS Grid (div), и с HTML-таблицами (table), по координатам колонок и строк.
+ * Автоматический синхронизатор расписания КубГУ (cube.nlabs.su) -> Supabase
+ * Динамически считывает колонки дней недели и реальную сетку звонков (1–9 пары) со страницы.
  */
 
 import { chromium } from 'playwright';
@@ -18,23 +18,12 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const KUBSU_BELL_SCHEDULE = {
-  1: { start: '08:00', end: '09:30' },
-  2: { start: '09:40', end: '11:10' },
-  3: { start: '11:40', end: '13:10' },
-  4: { start: '13:20', end: '14:50' },
-  5: { start: '15:00', end: '16:30' },
-  6: { start: '16:40', end: '18:10' },
-  7: { start: '18:20', end: '19:50' },
-  8: { start: '20:00', end: '21:30' },
-};
-
 function calcDurationMinutes(start, end) {
   const [sh, sm] = start.split(':').map(Number);
   const [eh, em] = end.split(':').map(Number);
-  if ([sh, sm, eh, em].some(Number.isNaN)) return 90;
+  if ([sh, sm, eh, em].some(Number.isNaN)) return 80;
   const diff = eh * 60 + em - (sh * 60 + sm);
-  return diff > 0 ? diff : 90;
+  return diff > 0 ? diff : 80;
 }
 
 function makeExternalKey(dayOfWeek, lessonNumber, subject, lessonType) {
@@ -48,75 +37,69 @@ async function scrapeGroupSchedule(page, externalGroupId) {
   console.log(`→ Загрузка ${url}`);
 
   await page.goto(url, { waitUntil: 'networkidle', timeout: 45000 });
-
-  // Ждём появления сетки расписания (дни недели или время пар), не привязываясь к <table>
   await page.waitForFunction(
-    () => /понедельник|вторник|08:00|09:40/i.test(document.body?.innerText || ''),
+    () => /понедельник/i.test(document.body?.innerText || '') && /\d{2}:\d{2}/.test(document.body?.innerText || ''),
     { timeout: 30000 }
   );
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(1500);
 
   const rawLessons = await page.evaluate(() => {
     const dayMatchers = [
-      { day: 1, re: /^понедельник\b/i },
-      { day: 2, re: /^вторник\b/i },
-      { day: 3, re: /^среда\b/i },
-      { day: 4, re: /^четверг\b/i },
-      { day: 5, re: /^пятница\b/i },
-      { day: 6, re: /^суббота\b/i },
-      { day: 7, re: /^воскресенье\b/i },
+      { day: 1, re: /^понедельник$/i },
+      { day: 2, re: /^вторник$/i },
+      { day: 3, re: /^среда$/i },
+      { day: 4, re: /^четверг$/i },
+      { day: 5, re: /^пятница$/i },
+      { day: 6, re: /^суббота$/i },
+      { day: 7, re: /^воскресенье$/i },
     ];
 
-    const slotStarts = [
-      { num: 1, start: '08:00', end: '09:30' },
-      { num: 2, start: '09:40', end: '11:10' },
-      { num: 3, start: '11:40', end: '13:10' },
-      { num: 4, start: '13:20', end: '14:50' },
-      { num: 5, start: '15:00', end: '16:30' },
-      { num: 6, start: '16:40', end: '18:10' },
-      { num: 7, start: '18:20', end: '19:50' },
-      { num: 8, start: '20:00', end: '21:30' },
-    ];
+    // 1. Через TreeWalker находим точные текстовые узлы дней недели
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      const val = (node.nodeValue || '').trim();
+      if (val) textNodes.push({ node, val });
+    }
 
-    const allEls = Array.from(document.querySelectorAll('*'));
-
-    // 1. Находим колонки дней недели по их координатам X
     const dayCols = [];
     for (const dm of dayMatchers) {
-      const matches = allEls.filter((el) => {
-        if (el.children.length > 2) return false;
-        const txt = (el.innerText || '').trim();
-        return dm.re.test(txt) && txt.length < 40;
-      });
-      if (matches.length > 0) {
-        const best = matches.sort(
-          (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top
-        )[0];
-        const r = best.getBoundingClientRect();
-        if (r.width > 40) {
-          dayCols.push({ day: dm.day, left: r.left, right: r.right, cx: (r.left + r.right) / 2 });
-        }
+      const hit = textNodes.find((t) => dm.re.test(t.val));
+      if (!hit || !hit.node.parentElement) continue;
+      const headerEl =
+        hit.node.parentElement.closest('[role="columnheader"], .ag-header-cell, th') ||
+        hit.node.parentElement;
+      const r = headerEl.getBoundingClientRect();
+      if (r.width > 30) {
+        dayCols.push({
+          day: dm.day,
+          left: r.left,
+          right: r.right,
+          top: r.top,
+          bottom: r.bottom,
+          cx: (r.left + r.right) / 2,
+        });
       }
     }
 
-    // 2. Находим строки пар (1..8) по времени начала (08:00..20:00) и их координатам Y
-    const lessonRows = [];
-    for (const slot of slotStarts) {
-      const matches = allEls.filter((el) => {
-        if (el.children.length > 3) return false;
-        const txt = (el.innerText || '').trim();
-        return txt.includes(slot.start) && txt.length < 30;
-      });
-      if (matches.length > 0) {
-        // Берём самый левый элемент (столбец времени)
-        const best = matches.sort(
-          (a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left
-        )[0];
-        const r = best.getBoundingClientRect();
-        lessonRows.push({
-          num: slot.num,
-          start: slot.start,
-          end: slot.end,
+    if (dayCols.length === 0) {
+      return { debug: { reason: 'no_day_cols' }, items: [] };
+    }
+
+    const minDayX = Math.min(...dayCols.map((c) => c.left)) - 10;
+    const headerBottom = Math.max(...dayCols.map((c) => c.bottom));
+
+    // 2. Динамически собираем все метки времени (HH:MM) слева от колонки Понедельника
+    const timeHits = [];
+    for (const t of textNodes) {
+      const m = t.val.match(/^(\d{1,2}:\d{2})$/);
+      if (!m || !t.node.parentElement) continue;
+      const r = t.node.parentElement.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (r.left < minDayX && r.top >= headerBottom - 10) {
+        timeHits.push({
+          time: m[1].padStart(5, '0'),
           top: r.top,
           bottom: r.bottom,
           cy: (r.top + r.bottom) / 2,
@@ -124,32 +107,43 @@ async function scrapeGroupSchedule(page, externalGroupId) {
       }
     }
 
-    if (dayCols.length === 0 || lessonRows.length === 0) {
+    // Группируем пары времени (начало + конец) по строкам
+    timeHits.sort((a, b) => a.cy - b.cy);
+    const lessonRows = [];
+    for (let i = 0; i < timeHits.length; i += 2) {
+      const t1 = timeHits[i];
+      const t2 = timeHits[i + 1];
+      if (!t1) break;
+      const start = t1.time;
+      const end = t2 ? t2.time : start;
+      const cy = t2 ? (t1.cy + t2.cy) / 2 : t1.cy;
+      lessonRows.push({
+        num: lessonRows.length + 1,
+        start,
+        end,
+        cy,
+      });
+    }
+
+    if (lessonRows.length === 0) {
       return {
-        debug: {
-          dayColsCount: dayCols.length,
-          lessonRowsCount: lessonRows.length,
-          snippet: (document.body?.innerText || '').slice(0, 400),
-        },
+        debug: { reason: 'no_time_rows', dayCols: dayCols.length, timeHitsCount: timeHits.length },
         items: [],
       };
     }
 
-    const minX = Math.min(...dayCols.map((c) => c.left)) - 15;
-    const minY = Math.min(...lessonRows.map((r) => r.top)) - 30;
-
-    // 3. Ищем карточки занятий внутри сетки (содержат бейдж ЛК/ПР/ЛР или кликабельный блок)
+    // 3. Находим все карточки занятий внутри сетки (правее minDayX и ниже headerBottom)
+    const allEls = Array.from(document.querySelectorAll('*'));
     const cardEls = allEls.filter((el) => {
       const r = el.getBoundingClientRect();
-      if (r.width < 60 || r.height < 28 || r.width > 420 || r.height > 260) return false;
-      if (r.left < minX || r.top < minY) return false;
+      if (r.width < 50 || r.height < 24 || r.width > 450 || r.height > 260) return false;
+      if (r.left < minDayX || r.top < headerBottom - 5) return false;
       const txt = (el.innerText || '').trim();
       if (!txt || /^(нет занятий|ксрс)$/i.test(txt)) return false;
-      // Карточка содержит тип занятия (ЛК/ПР/ЛР/...) и название
       return /\b(ЛК|ПР|ЛР|ЭКЗ|ЗАЧ|КОНС)\b/.test(txt);
     });
 
-    // Оставляем самые компактные (внутренние) карточки, чтобы не дублировать контейнеры
+    // Берём только внутренние (не вложенные друг в друга) карточки
     const leafCards = cardEls.filter(
       (el) => !cardEls.some((other) => other !== el && el.contains(other))
     );
@@ -160,12 +154,10 @@ async function scrapeGroupSchedule(page, externalGroupId) {
       const cx = (r.left + r.right) / 2;
       const cy = (r.top + r.bottom) / 2;
 
-      // Ближайший день недели по X
       const nearestCol = dayCols.reduce((best, col) =>
         Math.abs(col.cx - cx) < Math.abs(best.cx - cx) ? col : best
       );
 
-      // Ближайший номер пары по Y
       const nearestRow = lessonRows.reduce((best, row) =>
         Math.abs(row.cy - cy) < Math.abs(best.cy - cy) ? row : best
       );
@@ -219,26 +211,24 @@ async function scrapeGroupSchedule(page, externalGroupId) {
     }
 
     return {
-      debug: { dayColsCount: dayCols.length, lessonRowsCount: lessonRows.length },
+      debug: {
+        dayCols: dayCols.length,
+        lessonRows: lessonRows.length,
+        leafCards: leafCards.length,
+      },
       items,
     };
   });
 
   if (rawLessons.items.length === 0) {
-    console.log('Диагностика страницы:', JSON.stringify(rawLessons.debug));
+    console.log('Диагностика:', JSON.stringify(rawLessons.debug));
   }
 
   const seenKeys = new Set();
   const normalized = [];
 
   for (const item of rawLessons.items) {
-    const fallback = KUBSU_BELL_SCHEDULE[item.lesson_number] || {
-      start: '08:00',
-      end: '09:30',
-    };
-    const start_time = item.start_time || fallback.start;
-    const end_time = item.end_time || fallback.end;
-    const duration_minutes = calcDurationMinutes(start_time, end_time);
+    const duration_minutes = calcDurationMinutes(item.start_time, item.end_time);
     const external_key = makeExternalKey(
       item.day_of_week,
       item.lesson_number,
@@ -255,8 +245,8 @@ async function scrapeGroupSchedule(page, externalGroupId) {
       subject: item.subject,
       lesson_type: item.lesson_type,
       teacher: item.teacher,
-      start_time,
-      end_time,
+      start_time: item.start_time,
+      end_time: item.end_time,
       duration_minutes,
       room: null,
       source: 'kubsu',
@@ -330,7 +320,7 @@ async function main() {
   const context = await browser.newContext({
     locale: 'ru-RU',
     timezoneId: 'Europe/Moscow',
-    viewport: { width: 1440, height: 900 },
+    viewport: { width: 1600, height: 2200 },
   });
   const page = await context.newPage();
 
