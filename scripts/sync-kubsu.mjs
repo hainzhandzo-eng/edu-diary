@@ -13,16 +13,6 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false },
 });
 
-const DAY_PATTERNS = [
-  { day: 1, re: /^(пн|понедельник)\b/i },
-  { day: 2, re: /^(вт|вторник)\b/i },
-  { day: 3, re: /^(ср|среда)\b/i },
-  { day: 4, re: /^(чт|четверг)\b/i },
-  { day: 5, re: /^(пт|пятница)\b/i },
-  { day: 6, re: /^(сб|суббота)\b/i },
-  { day: 7, re: /^(вс|воскресенье)\b/i },
-];
-
 function calcDurationMinutes(start, end) {
   const [sh, sm] = start.split(':').map(Number);
   const [eh, em] = end.split(':').map(Number);
@@ -142,7 +132,10 @@ async function scrapeGroup(page, externalGroupId) {
     await page.waitForFunction(
       () => {
         const text = document.body?.innerText || '';
-        return /Понедельник|Вторник|Среда|Четверг|Пятница|Суббота/i.test(text) && /\d{2}:\d{2}/.test(text);
+        return (
+          /Понедельник|Вторник|Среда|Четверг|Пятница|Суббота/i.test(text) &&
+          /\d{2}:\d{2}/.test(text)
+        );
       },
       { timeout: 30000 },
     );
@@ -150,13 +143,13 @@ async function scrapeGroup(page, externalGroupId) {
 
     const rawLessons = await page.evaluate(() => {
       const DAY_RE = [
-        { day: 1, re: /^(пн|понедельник)\b/i },
-        { day: 2, re: /^(вт|вторник)\b/i },
-        { day: 3, re: /^(ср|среда)\b/i },
-        { day: 4, re: /^(чт|четверг)\b/i },
-        { day: 5, re: /^(пт|пятница)\b/i },
-        { day: 6, re: /^(сб|суббота)\b/i },
-        { day: 7, re: /^(вс|воскресенье)\b/i },
+        { day: 1, re: /^(?:понедельник|пн)(?:$|[\s,.\d])/i },
+        { day: 2, re: /^(?:вторник|вт)(?:$|[\s,.\d])/i },
+        { day: 3, re: /^(?:среда|ср)(?:$|[\s,.\d])/i },
+        { day: 4, re: /^(?:четверг|чт)(?:$|[\s,.\d])/i },
+        { day: 5, re: /^(?:пятница|пт)(?:$|[\s,.\d])/i },
+        { day: 6, re: /^(?:суббота|сб)(?:$|[\s,.\d])/i },
+        { day: 7, re: /^(?:воскресенье|вс)(?:$|[\s,.\d])/i },
       ];
 
       const allEls = Array.from(document.querySelectorAll('div, span, p, th, td, button'));
@@ -165,7 +158,7 @@ async function scrapeGroup(page, externalGroupId) {
       const dayCols = [];
       for (const el of allEls) {
         const txt = (el.innerText || '').trim();
-        if (!txt || txt.length > 30) continue;
+        if (!txt || txt.length > 35) continue;
         const firstLine = txt.split('\n')[0].trim();
         const match = DAY_RE.find((d) => d.re.test(firstLine));
         if (!match) continue;
@@ -175,8 +168,6 @@ async function scrapeGroup(page, externalGroupId) {
           dayCols.push({
             day: match.day,
             cx: rect.left + rect.width / 2,
-            left: rect.left,
-            right: rect.right,
           });
         }
       }
@@ -196,8 +187,6 @@ async function scrapeGroup(page, externalGroupId) {
             start: m[1],
             end: m[2],
             cy: rect.top + rect.height / 2,
-            top: rect.top,
-            bottom: rect.bottom,
           });
         }
       }
@@ -218,7 +207,6 @@ async function scrapeGroup(page, externalGroupId) {
         candidates.push({ el, rect, txt });
       }
 
-      // Оставляем самые вложенные карточки
       const leafCards = candidates.filter(
         (c) => !candidates.some((other) => other.el !== c.el && c.el.contains(other.el)),
       );
@@ -311,7 +299,7 @@ async function scrapeGroup(page, externalGroupId) {
     });
 
     console.log(
-      `  Найдено карточек: ${rawLessons.items.length}, полных ФИО из API: ${fullNameMap.size}`,
+      `  Сетка: дней=${rawLessons.debug.dayCols}, слотов=${rawLessons.debug.lessonRows}, карточек=${rawLessons.items.length}, полных ФИО из API=${fullNameMap.size}`,
     );
 
     // Если после загрузки остались сокращённые ФИО — кликаем по карточкам, чтобы открыть модалку
@@ -337,8 +325,6 @@ async function scrapeGroup(page, externalGroupId) {
         // ignore click issues
       }
     }
-
-    console.log(`  Итого полных ФИО в словаре: ${fullNameMap.size}`);
 
     const seenKeys = new Set();
     const normalized = [];
@@ -368,6 +354,10 @@ async function scrapeGroup(page, externalGroupId) {
         source: 'kubsu',
         external_key,
       });
+    }
+
+    if (normalized.length > 0) {
+      console.log(`  Пример пары: ${normalized[0].subject} — ${normalized[0].teacher_name}`);
     }
 
     return normalized;
@@ -429,7 +419,6 @@ async function main() {
           continue;
         }
 
-        // Загружаем текущие kubsu-пары этой группы (чтобы сохранить аудитории и сравнить diff)
         const { data: existingRows, error: exErr } = await supabase
           .from('schedule_items')
           .select(
@@ -462,7 +451,6 @@ async function main() {
           };
         });
 
-        // Diff-проверка: если ничего не изменилось — ничего не пишем в БД
         if (fingerprintRows(existing) === fingerprintRows(nextRows)) {
           console.log(`✓ ${group.name}: без изменений (${nextRows.length} пар), запись пропущена.`);
           continue;
@@ -474,7 +462,6 @@ async function main() {
 
         if (upsertErr) throw upsertErr;
 
-        // Удаляем старые kubsu-пары, которых больше нет в расписании
         const nextKeys = new Set(nextRows.map((r) => r.external_key));
         const obsoleteIds = existing
           .filter((r) => r.external_key && !nextKeys.has(r.external_key))
@@ -489,7 +476,9 @@ async function main() {
           .update({ last_synced_at: new Date().toISOString() })
           .eq('id', group.id);
 
-        console.log(`✓ ${group.name}: обновлено ${nextRows.length} пар (удалено устаревших: ${obsoleteIds.length}).`);
+        console.log(
+          `✓ ${group.name}: обновлено ${nextRows.length} пар (удалено устаревших: ${obsoleteIds.length}).`,
+        );
       } catch (err) {
         console.error(`✗ Ошибка для ${group.name} (${group.external_group_id}):`, err);
       }
