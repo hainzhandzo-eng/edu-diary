@@ -78,14 +78,23 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     room: '',
   });
 
+  // Модалка редактирования аудитории в авторежиме
+  const [roomModalItem, setRoomModalItem] = useState<ExtendedScheduleItem | null>(null);
+  const [roomInput, setRoomInput] = useState('');
+  const [roomSaving, setRoomSaving] = useState(false);
+  const [roomError, setRoomError] = useState<string | null>(null);
+
   const loadScheduleSettings = useCallback(async () => {
     const { data, error } = await supabase.rpc('get_group_schedule_settings', {
       p_group_id: groupId,
     });
     if (!error && data) {
-      setScheduleMode(data.schedule_mode === 'auto' ? 'auto' : 'manual');
-      setLastSyncedAt(data.last_synced_at ?? null);
-      setCanSwitchMode(Boolean(data.can_switch));
+      const row = Array.isArray(data) ? data[0] : data;
+      if (row) {
+        setScheduleMode(row.schedule_mode === 'auto' ? 'auto' : 'manual');
+        setLastSyncedAt(row.last_synced_at ?? null);
+        setCanSwitchMode(Boolean(row.can_switch));
+      }
     }
   }, [supabase, groupId]);
 
@@ -121,13 +130,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       ? extItems.filter((i) => i.source === 'kubsu')
       : extItems.filter((i) => i.source !== 'kubsu');
 
-  // Если в текущем режиме пусто, но в базе есть пары (например, только что переключили),
-  // показываем доступные пары, чтобы экран не выглядел сломанным до первой синхронизации
-  const effectiveItems = visibleItems.length > 0 ? visibleItems : extItems;
-
   const canModifyManual = canEdit && scheduleMode === 'manual';
 
-  const dayItems = effectiveItems
+  const dayItems = visibleItems
     .filter((i) => i.day_of_week === selectedDay)
     .sort((a, b) => {
       const nA = a.lesson_number ?? 99;
@@ -168,6 +173,35 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       room: item.room || '',
     });
     setModalOpen(true);
+  };
+
+  const openRoomEdit = (item: ExtendedScheduleItem) => {
+    if (!canEdit) return;
+    setRoomError(null);
+    setRoomModalItem(item);
+    setRoomInput(item.room || '');
+  };
+
+  const handleRoomSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit || !roomModalItem) return;
+    setRoomSaving(true);
+    setRoomError(null);
+
+    const { error } = await supabase
+      .from('schedule_items')
+      .update({ room: roomInput.trim() || null })
+      .eq('id', roomModalItem.id)
+      .eq('group_id', groupId);
+
+    setRoomSaving(false);
+    if (error) {
+      setRoomError(error.message);
+      return;
+    }
+
+    setRoomModalItem(null);
+    await onMutated();
   };
 
   const handleStartChange = (newStart: string) => {
@@ -344,7 +378,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               <p className="text-xs text-ink-secondary leading-relaxed">
                 {scheduleMode === 'manual'
                   ? 'Ручной режим (по умолчанию): пары, время, преподаватели и аудитории вводятся вручную. Автосинхронизация с cube.nlabs.su не перезаписывает эту группу.'
-                  : 'Режим автозаполнения: расписание (название пар, порядок, время и преподаватели) автоматически подгружается с cube.nlabs.su.'}
+                  : 'Режим автозаполнения: расписание автоматически обновляется с cube.nlabs.su по воскресеньям. Аудитории можно указывать вручную — они сохраняются при обновлении.'}
               </p>
               {modeError && (
                 <div className="p-2.5 rounded-lg bg-accent-muted border border-accent text-xs text-ink-primary">
@@ -414,7 +448,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
       {dayItems.length === 0 ? (
         <div className="p-6 rounded-xl bg-bg-surface border border-line text-center text-ink-secondary">
-          На этот день пар нет.
+          {scheduleMode === 'auto' && visibleItems.length === 0
+            ? 'Расписание с cube.nlabs.su ещё не загружено для этой группы.'
+            : 'На этот день пар нет.'}
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -475,8 +511,84 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                   </button>
                 </div>
               )}
+
+              {canEdit && scheduleMode === 'auto' && (
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openRoomEdit(item)}
+                    className="touch-target flex items-center justify-center rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                    aria-label="Указать аудиторию"
+                    title="Указать аудиторию"
+                  >
+                    <MapPin size={18} className="text-accent-bright" />
+                  </button>
+                </div>
+              )}
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Модальное окно редактирования аудитории (в авторежиме) */}
+      {roomModalItem && canEdit && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className="w-full max-w-md bg-bg-surface border border-line rounded-t-2xl sm:rounded-2xl p-5"
+            style={{ paddingBottom: 'calc(var(--safe-bottom) + 20px)' }}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-bold text-ink-primary">Аудитория</h3>
+              <button
+                type="button"
+                onClick={() => setRoomModalItem(null)}
+                className="touch-target flex items-center justify-center rounded-lg bg-bg-elevated text-ink-secondary"
+                aria-label="Закрыть"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleRoomSave} className="space-y-4">
+              <div className="p-3 rounded-lg bg-bg-elevated border border-line space-y-1">
+                <div className="text-xs font-semibold text-accent-bright">
+                  {formatTimeShort(roomModalItem.start_time)} –{' '}
+                  {formatTimeShort(roomModalItem.end_time)}
+                </div>
+                <div className="text-sm font-bold text-ink-primary break-words">
+                  {roomModalItem.subject}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm text-ink-secondary mb-1">
+                  Аудитория (сохранится при автообновлении)
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={roomInput}
+                  onChange={(e) => setRoomInput(e.target.value)}
+                  placeholder="например, Ауд. 313 / Онлайн"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                />
+              </div>
+
+              {roomError && (
+                <div className="p-3 rounded-lg bg-accent-muted border border-accent text-sm text-ink-primary">
+                  {roomError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={roomSaving}
+                className="w-full touch-target py-3 rounded-lg bg-accent hover:bg-accent-bright text-white font-semibold disabled:opacity-50"
+              >
+                {roomSaving ? 'Сохранение...' : 'Сохранить аудиторию'}
+              </button>
+            </form>
+          </div>
         </div>
       )}
 
