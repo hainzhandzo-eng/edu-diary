@@ -38,6 +38,11 @@ import type {
   ScheduleItem,
 } from './types/database';
 
+type ScheduleItemWithMeta = ScheduleItem & {
+  source?: string | null;
+  lesson_number?: number | null;
+};
+
 export const App: React.FC = () => {
   const [authSession, setAuthSession] = useState<AuthSession | null>(() => loadAuthSession());
   const [groups, setGroups] = useState<GroupRecord[]>([]);
@@ -47,6 +52,7 @@ export const App: React.FC = () => {
 
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
+  const [scheduleMode, setScheduleMode] = useState<'manual' | 'auto'>('manual');
   const [homework, setHomework] = useState<HomeworkItem[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
 
@@ -126,22 +132,54 @@ export const App: React.FC = () => {
   const fetchAllGroupData = useCallback(async () => {
     if (!authSession?.token || !activeGroup) return;
 
-    const [pRes, sRes, hRes, aRes] = await Promise.all([
+    const [pRes, sRes, hRes, aRes, modeRes] = await Promise.all([
       supabase.from('profiles').select('*').eq('group_id', activeGroup.id),
       supabase.from('schedule_items').select('*').eq('group_id', activeGroup.id),
       supabase.from('homework').select('*').eq('group_id', activeGroup.id),
       supabase.from('attendance').select('*').eq('group_id', activeGroup.id),
+      supabase.rpc('get_group_schedule_settings', { p_group_id: activeGroup.id }),
     ]);
 
     if (pRes.data) setProfiles(pRes.data as Profile[]);
     if (sRes.data) setSchedule(sRes.data as ScheduleItem[]);
     if (hRes.data) setHomework(hRes.data as HomeworkItem[]);
     if (aRes.data) setAttendance(aRes.data as AttendanceRecord[]);
+
+    const rawMode = Array.isArray(modeRes.data)
+      ? modeRes.data[0]?.schedule_mode
+      : modeRes.data?.schedule_mode;
+    if (rawMode === 'auto' || rawMode === 'manual') {
+      setScheduleMode(rawMode);
+    } else {
+      setScheduleMode('manual');
+    }
   }, [supabase, authSession?.token, activeGroup]);
 
   useEffect(() => {
     fetchAllGroupData();
   }, [fetchAllGroupData]);
+
+  // Отфильтрованное по активному режиму и отсортированное по дню недели -> паре расписание
+  const activeSchedule = useMemo<ScheduleItem[]>(() => {
+    const list = schedule as ScheduleItemWithMeta[];
+    const filtered = list.filter((item) =>
+      scheduleMode === 'auto'
+        ? item.source === 'kubsu'
+        : item.source !== 'kubsu',
+    );
+
+    return [...filtered].sort((a, b) => {
+      if (a.day_of_week !== b.day_of_week) {
+        return a.day_of_week - b.day_of_week;
+      }
+      const numA = a.lesson_number ?? 99;
+      const numB = b.lesson_number ?? 99;
+      if (numA !== numB) {
+        return numA - numB;
+      }
+      return a.start_time.localeCompare(b.start_time);
+    });
+  }, [schedule, scheduleMode]);
 
   const { notifyGroupChanged } = useGroupRealtime({
     supabase,
@@ -170,6 +208,7 @@ export const App: React.FC = () => {
     setAuthSession(null);
     setProfiles([]);
     setSchedule([]);
+    setScheduleMode('manual');
     setHomework([]);
     setAttendance([]);
   };
@@ -238,7 +277,7 @@ export const App: React.FC = () => {
               supabase={supabase}
               groupId={activeGroup.id}
               currentProfile={null}
-              schedule={schedule}
+              schedule={activeSchedule}
               homework={homework}
               profiles={profiles}
               canManage={canManageHomework(account, activeGroup.id)}
@@ -252,7 +291,7 @@ export const App: React.FC = () => {
               groupId={activeGroup.id}
               currentProfile={null}
               profiles={profiles}
-              schedule={schedule}
+              schedule={activeSchedule}
               attendance={attendance}
               canMark={canMarkAttendance(account, activeGroup.id)}
               onMutated={handleMutated}
