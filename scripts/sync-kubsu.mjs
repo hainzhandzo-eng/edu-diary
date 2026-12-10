@@ -174,7 +174,7 @@ async function scrapeGroup(page, externalGroupId) {
 
       // 2. Временные слоты (строки)
       const lessonRows = [];
-      const timeRe = /(\d{2}:\d{2})\s*[-–—]\s*(\d{2}:\d{2})/;
+      const timeRe = /(\d{2}:\d{2})[\s\-–—]+(\d{2}:\d{2})/;
       for (const el of allEls) {
         const txt = (el.innerText || '').trim();
         if (!txt || txt.length > 40) continue;
