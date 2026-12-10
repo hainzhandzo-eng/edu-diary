@@ -1,10 +1,14 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Plus, Pencil, Trash2, Calendar, X } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { HomeworkItem, Profile, ScheduleItem } from '../types/database';
 import { RichTextEditor } from './RichTextEditor';
 import { sanitizeHomeworkHtml } from '../lib/sanitize';
 import { DAYS_OF_WEEK, formatRuDate, getNextLessonDate, getTodayIsoDate } from '../lib/time';
+
+type ScheduleItemWithNum = ScheduleItem & {
+  lesson_number?: number | null;
+};
 
 interface HomeworkTabProps {
   supabase: SupabaseClient;
@@ -37,7 +41,29 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const today = getTodayIsoDate();
-  const scheduleMap = new Map(schedule.map((s) => [s.id, s]));
+
+  const sortedSchedule = useMemo(() => {
+    return [...(schedule as ScheduleItemWithNum[])].sort((a, b) => {
+      if (a.day_of_week !== b.day_of_week) {
+        return a.day_of_week - b.day_of_week;
+      }
+      const numA = a.lesson_number ?? 99;
+      const numB = b.lesson_number ?? 99;
+      if (numA !== numB) {
+        return numA - numB;
+      }
+      return a.start_time.localeCompare(b.start_time);
+    });
+  }, [schedule]);
+
+  const groupedSchedule = useMemo(() => {
+    return DAYS_OF_WEEK.map((day) => ({
+      day,
+      items: sortedSchedule.filter((s) => s.day_of_week === day.value),
+    })).filter((g) => g.items.length > 0);
+  }, [sortedSchedule]);
+
+  const scheduleMap = new Map(sortedSchedule.map((s) => [s.id, s]));
   const profileMap = new Map(profiles.map((p) => [p.id, p]));
 
   const visibleHomework = homework
@@ -47,7 +73,7 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
   const openCreate = () => {
     setError(null);
     setEditingId(null);
-    const first = schedule[0];
+    const first = sortedSchedule[0];
     setScheduleItemId(first?.id || '');
     setDueDate(first ? getNextLessonDate(first.day_of_week) : today);
     setHtmlContent('<p></p>');
@@ -245,20 +271,25 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
                   onChange={(e) => handleScheduleChange(e.target.value)}
                   className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
                 >
-                  {schedule.length === 0 && <option value="">Нет предметов в расписании</option>}
-                  {schedule.map((s) => {
-                    const dayShort = DAYS_OF_WEEK.find((d) => d.value === s.day_of_week)?.short || '';
-                    return (
-                      <option key={s.id} value={s.id}>
-                        {dayShort} — {s.subject} ({s.start_time.slice(0, 5)})
-                      </option>
-                    );
-                  })}
+                  {sortedSchedule.length === 0 && (
+                    <option value="">Нет предметов в расписании</option>
+                  )}
+                  {groupedSchedule.map(({ day, items }) => (
+                    <optgroup key={day.value} label={day.full}>
+                      {items.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {day.short} — {s.subject} ({s.start_time.slice(0, 5)})
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
                 </select>
               </div>
 
               <div>
-                <label className="block text-sm text-ink-secondary mb-1">Дата следующего занятия</label>
+                <label className="block text-sm text-ink-secondary mb-1">
+                  Дата следующего занятия
+                </label>
                 <input
                   type="date"
                   required
