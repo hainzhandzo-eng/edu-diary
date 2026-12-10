@@ -1,11 +1,3 @@
-/**
- * Синхронизатор расписания КубГУ (cube.nlabs.su) -> Supabase
- * - Работает ТОЛЬКО для групп с schedule_mode = 'auto' (ручной режим не трогает)
- * - Открывает карточку пары для получения полного ФИО преподавателя и полного названия предмета
- * - Сохраняет вручную выставленные аудитории (room) и не затирает их
- * - Если изменений в расписании нет, ничего не перезаписывает в БД (без спама)
- */
-
 import { chromium } from 'playwright';
 import { createClient } from '@supabase/supabase-js';
 
@@ -13,373 +5,395 @@ const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-  console.error('ERROR: Задайте SUPABASE_URL и SUPABASE_SERVICE_ROLE_KEY.');
+  console.error('Не заданы SUPABASE_URL или SUPABASE_SERVICE_ROLE_KEY');
   process.exit(1);
 }
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { persistSession: false, autoRefreshToken: false },
+  auth: { persistSession: false },
 });
+
+const DAY_PATTERNS = [
+  { day: 1, re: /^(пн|понедельник)\b/i },
+  { day: 2, re: /^(вт|вторник)\b/i },
+  { day: 3, re: /^(ср|среда)\b/i },
+  { day: 4, re: /^(чт|четверг)\b/i },
+  { day: 5, re: /^(пт|пятница)\b/i },
+  { day: 6, re: /^(сб|суббота)\b/i },
+  { day: 7, re: /^(вс|воскресенье)\b/i },
+];
 
 function calcDurationMinutes(start, end) {
   const [sh, sm] = start.split(':').map(Number);
   const [eh, em] = end.split(':').map(Number);
-  if ([sh, sm, eh, em].some(Number.isNaN)) return 80;
   const diff = eh * 60 + em - (sh * 60 + sm);
   return diff > 0 ? diff : 80;
 }
 
-function normTime(t) {
-  return (t || '').slice(0, 5);
-}
-
-function makeExternalKey(dayOfWeek, lessonNumber, subject, lessonType) {
-  const normSubj = subject.toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 60);
+function makeExternalKey(day, lessonNum, subject, lessonType) {
+  const normSubj = subject.toLowerCase().replace(/\s+/g, ' ').trim();
   const normType = (lessonType || '').toLowerCase().trim();
-  return `kubsu:d${dayOfWeek}:n${lessonNumber}:${normType}:${normSubj}`;
+  return `kubsu:${day}:${lessonNum}:${normType}:${normSubj}`;
 }
 
-async function scrapeGroupSchedule(page, externalGroupId) {
+function normalizeShortFio(raw) {
+  if (!raw) return '';
+  return raw
+    .replace(/\s+/g, ' ')
+    .replace(/([А-ЯЁ])\.\s+([А-ЯЁ])\./g, '$1.$2.')
+    .trim()
+    .toLowerCase();
+}
+
+function registerFullName(map, fullName) {
+  if (!fullName || typeof fullName !== 'string') return;
+  const clean = fullName.replace(/\s+/g, ' ').trim();
+  const parts = clean.split(' ');
+  if (parts.length < 2 || parts.length > 3) return;
+  if (!parts.every((p) => /^[А-ЯЁ][а-яё-]+$/.test(p))) return;
+
+  const [surname, first, middle] = parts;
+  if (middle) {
+    const keyFull = `${surname.toLowerCase()} ${first[0].toLowerCase()}.${middle[0].toLowerCase()}.`;
+    const keyNoDot = `${surname.toLowerCase()} ${first[0].toLowerCase()}.${middle[0].toLowerCase()}`;
+    map.set(keyFull, clean);
+    map.set(keyNoDot, clean);
+  }
+  const keyShort = `${surname.toLowerCase()} ${first[0].toLowerCase()}.`;
+  if (!map.has(keyShort)) {
+    map.set(keyShort, clean);
+  }
+}
+
+function collectFullNamesFromText(map, text) {
+  if (!text || typeof text !== 'string') return;
+  const re = /[А-ЯЁ][а-яё-]+\s+[А-ЯЁ][а-яё-]+\s+[А-ЯЁ][а-яё-]+/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    registerFullName(map, m[0]);
+  }
+}
+
+function collectFullNamesFromJson(map, node, depth = 0) {
+  if (!node || depth > 8) return;
+  if (typeof node === 'string') {
+    collectFullNamesFromText(map, node);
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) collectFullNamesFromJson(map, item, depth + 1);
+    return;
+  }
+  if (typeof node === 'object') {
+    const ln = node.last_name || node.lastName || node.surname || node.family_name;
+    const fn = node.first_name || node.firstName || node.given_name;
+    const mn = node.middle_name || node.middleName || node.patronymic || node.second_name;
+    if (typeof ln === 'string' && typeof fn === 'string') {
+      const joined = [ln, fn, typeof mn === 'string' ? mn : ''].filter(Boolean).join(' ');
+      registerFullName(map, joined);
+    }
+    for (const val of Object.values(node)) {
+      collectFullNamesFromJson(map, val, depth + 1);
+    }
+  }
+}
+
+function resolveFullTeacher(map, rawTeacher) {
+  if (!rawTeacher) return null;
+  const pieces = rawTeacher
+    .split(/[,;/]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const resolved = pieces.map((piece) => {
+    const key = normalizeShortFio(piece);
+    return map.get(key) || map.get(key.replace(/\.$/, '')) || piece;
+  });
+
+  return resolved.join(', ');
+}
+
+function isAbbreviatedTeacher(name) {
+  if (!name) return false;
+  return /[А-ЯЁ]\./.test(name);
+}
+
+async function scrapeGroup(page, externalGroupId) {
   const url = `https://cube.nlabs.su/timetable/groups/${externalGroupId}/lessons?view=calendar`;
   console.log(`→ Загрузка ${url}`);
 
-  await page.goto(url, { waitUntil: 'networkidle', timeout: 45000 });
-  await page.waitForFunction(
-    () =>
-      /понедельник/i.test(document.body?.innerText || '') &&
-      /\d{2}:\d{2}/.test(document.body?.innerText || ''),
-    { timeout: 30000 }
-  );
-  await page.waitForTimeout(1500);
+  const fullNameMap = new Map();
 
-  // 1. Собираем базовую сетку и помечаем каждую карточку индексом data-kubsu-idx
-  const baseItems = await page.evaluate(() => {
-    const dayMatchers = [
-      { day: 1, re: /^понедельник$/i },
-      { day: 2, re: /^вторник$/i },
-      { day: 3, re: /^среда$/i },
-      { day: 4, re: /^четверг$/i },
-      { day: 5, re: /^пятница$/i },
-      { day: 6, re: /^суббота$/i },
-      { day: 7, re: /^воскресенье$/i },
-    ];
-
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    const textNodes = [];
-    let node;
-    while ((node = walker.nextNode())) {
-      const val = (node.nodeValue || '').trim();
-      if (val) textNodes.push({ node, val });
-    }
-
-    const dayCols = [];
-    for (const dm of dayMatchers) {
-      const hit = textNodes.find((t) => dm.re.test(t.val));
-      if (!hit || !hit.node.parentElement) continue;
-      const headerEl =
-        hit.node.parentElement.closest('[role="columnheader"], .ag-header-cell, th') ||
-        hit.node.parentElement;
-      const r = headerEl.getBoundingClientRect();
-      if (r.width > 30) {
-        dayCols.push({
-          day: dm.day,
-          left: r.left,
-          right: r.right,
-          bottom: r.bottom,
-          cx: (r.left + r.right) / 2,
-        });
-      }
-    }
-
-    if (dayCols.length === 0) return [];
-
-    const minDayX = Math.min(...dayCols.map((c) => c.left)) - 10;
-    const headerBottom = Math.max(...dayCols.map((c) => c.bottom));
-
-    const timeHits = [];
-    for (const t of textNodes) {
-      const m = t.val.match(/^(\d{1,2}:\d{2})$/);
-      if (!m || !t.node.parentElement) continue;
-      const r = t.node.parentElement.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) continue;
-      if (r.left < minDayX && r.top >= headerBottom - 10) {
-        timeHits.push({
-          time: m[1].padStart(5, '0'),
-          cy: (r.top + r.bottom) / 2,
-        });
-      }
-    }
-
-    timeHits.sort((a, b) => a.cy - b.cy);
-    const lessonRows = [];
-    for (let i = 0; i < timeHits.length; i += 2) {
-      const t1 = timeHits[i];
-      const t2 = timeHits[i + 1];
-      if (!t1) break;
-      lessonRows.push({
-        num: lessonRows.length + 1,
-        start: t1.time,
-        end: t2 ? t2.time : t1.time,
-        cy: t2 ? (t1.cy + t2.cy) / 2 : t1.cy,
-      });
-    }
-
-    if (lessonRows.length === 0) return [];
-
-    const allEls = Array.from(document.querySelectorAll('*'));
-    const cardEls = allEls.filter((el) => {
-      const r = el.getBoundingClientRect();
-      if (r.width < 50 || r.height < 24 || r.width > 450 || r.height > 260) return false;
-      if (r.left < minDayX || r.top < headerBottom - 5) return false;
-      const txt = (el.innerText || '').trim();
-      if (!txt || /^(нет занятий|ксрс)$/i.test(txt)) return false;
-      return txt.length > 4 && /(?:^|\s)(ЛК|ПР|ЛР|ЭКЗ|ЗАЧ|КОНС)(?:\s|$)/.test(txt);
-    });
-
-    const leafCards = cardEls.filter(
-      (el) => !cardEls.some((other) => other !== el && el.contains(other))
-    );
-
-    const items = [];
-    leafCards.forEach((card, idx) => {
-      card.setAttribute('data-kubsu-idx', String(idx));
-      const r = card.getBoundingClientRect();
-      const cx = (r.left + r.right) / 2;
-      const cy = (r.top + r.bottom) / 2;
-
-      const nearestCol = dayCols.reduce((best, col) =>
-        Math.abs(col.cx - cx) < Math.abs(best.cx - cx) ? col : best
-      );
-      const nearestRow = lessonRows.reduce((best, row) =>
-        Math.abs(row.cy - cy) < Math.abs(best.cy - cy) ? row : best
-      );
-
-      const rawLines = (card.innerText || '')
-        .split('\n')
-        .map((l) => l.replace(/\s+/g, ' ').trim())
-        .filter(Boolean);
-
-      let lessonType = null;
-      const restLines = [];
-      for (const line of rawLines) {
-        if (/^(ЛК|ПР|ЛР|ЭКЗ|ЗАЧ|КОНС)$/i.test(line)) {
-          lessonType = line.toUpperCase();
-        } else if (!/^(нет занятий|ксрс)$/i.test(line)) {
-          restLines.push(line);
-        }
-      }
-      if (restLines.length === 0) return;
-
-      let teacher = null;
-      const subjectParts = [];
-      for (let i = 0; i < restLines.length; i++) {
-        const line = restLines[i];
-        const looksLikeTeacher =
-          /^[А-ЯЁA-Z][а-яёa-z-]+\s+[А-ЯЁA-Z]\.\s*[А-ЯЁA-Z]\.?/.test(line) ||
-          (i === restLines.length - 1 && restLines.length >= 2);
-        if (looksLikeTeacher && !teacher) {
-          teacher = line;
-        } else {
-          subjectParts.push(line);
-        }
-      }
-
-      items.push({
-        idx,
-        day_of_week: nearestCol.day,
-        lesson_number: nearestRow.num,
-        start_time: nearestRow.start,
-        end_time: nearestRow.end,
-        lesson_type: lessonType,
-        subject: (subjectParts.join(' ') || restLines[0]).trim(),
-        teacher: teacher || null,
-      });
-    });
-
-    return items;
-  });
-
-  // 2. Кликаем по каждой карточке, чтобы достать ПОЛНОЕ ФИО преподавателя и ПОЛНОЕ название предмета
-  for (const item of baseItems) {
+  const onResponse = async (res) => {
     try {
-      const loc = page.locator(`[data-kubsu-idx="${item.idx}"]`).first();
-      await loc.click({ timeout: 2500 });
-      await page.waitForTimeout(250);
+      const ct = res.headers()['content-type'] || '';
+      if (!ct.includes('application/json')) return;
+      const json = await res.json();
+      collectFullNamesFromJson(fullNameMap, json);
+    } catch {
+      // ignore non-JSON or aborted responses
+    }
+  };
 
-      const modalData = await page.evaluate(() => {
-        const dialog =
-          document.querySelector('[role="dialog"]') ||
-          document.querySelector('.modal') ||
-          Array.from(document.querySelectorAll('div')).find((el) => {
-            const st = window.getComputedStyle(el);
-            const txt = el.innerText || '';
-            return (
-              (st.position === 'fixed' || st.position === 'absolute') &&
-              Number(st.zIndex || 0) >= 10 &&
-              /преподавател/i.test(txt)
-            );
+  page.on('response', onResponse);
+
+  try {
+    await page.goto(url, { waitUntil: 'networkidle', timeout: 45000 });
+    await page.waitForFunction(
+      () => {
+        const text = document.body?.innerText || '';
+        return /Понедельник|Вторник|Среда|Четверг|Пятница|Суббота/i.test(text) && /\d{2}:\d{2}/.test(text);
+      },
+      { timeout: 30000 },
+    );
+    await page.waitForTimeout(1200);
+
+    const rawLessons = await page.evaluate(() => {
+      const DAY_RE = [
+        { day: 1, re: /^(пн|понедельник)\b/i },
+        { day: 2, re: /^(вт|вторник)\b/i },
+        { day: 3, re: /^(ср|среда)\b/i },
+        { day: 4, re: /^(чт|четверг)\b/i },
+        { day: 5, re: /^(пт|пятница)\b/i },
+        { day: 6, re: /^(сб|суббота)\b/i },
+        { day: 7, re: /^(вс|воскресенье)\b/i },
+      ];
+
+      const allEls = Array.from(document.querySelectorAll('div, span, p, th, td, button'));
+
+      // 1. Заголовки дней недели (колонки)
+      const dayCols = [];
+      for (const el of allEls) {
+        const txt = (el.innerText || '').trim();
+        if (!txt || txt.length > 30) continue;
+        const firstLine = txt.split('\n')[0].trim();
+        const match = DAY_RE.find((d) => d.re.test(firstLine));
+        if (!match) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 40 || rect.height < 14) continue;
+        if (!dayCols.some((c) => c.day === match.day)) {
+          dayCols.push({
+            day: match.day,
+            cx: rect.left + rect.width / 2,
+            left: rect.left,
+            right: rect.right,
           });
+        }
+      }
 
-        if (!dialog) return null;
+      // 2. Временные слоты (строки)
+      const lessonRows = [];
+      const timeRe = /(\d{2}:\d{2})\s*[-–—]\s*(\d{2}:\d{2})/;
+      for (const el of allEls) {
+        const txt = (el.innerText || '').trim();
+        if (!txt || txt.length > 40) continue;
+        const m = txt.match(timeRe);
+        if (!m) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 30 || rect.height < 14) continue;
+        if (!lessonRows.some((r) => r.start === m[1] && r.end === m[2])) {
+          lessonRows.push({
+            start: m[1],
+            end: m[2],
+            cy: rect.top + rect.height / 2,
+            top: rect.top,
+            bottom: rect.bottom,
+          });
+        }
+      }
+      lessonRows.sort((a, b) => a.start.localeCompare(b.start));
+      lessonRows.forEach((r, idx) => {
+        r.num = idx + 1;
+      });
 
-        const heading = dialog.querySelector('h1, h2, h3, h4');
-        const fullSubject = heading ? heading.innerText.replace(/\s+/g, ' ').trim() : null;
+      // 3. Карточки пар
+      const typeRe = /(?:^|\s)(ЛК|ПР|ЛР|ЭКЗ|ЗАЧ|КОНС)(?:\s|$)/;
+      const candidates = [];
+      for (const el of allEls) {
+        const txt = (el.innerText || '').trim();
+        if (!txt || txt.length < 6 || txt.length > 400) continue;
+        if (!typeRe.test(txt)) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 50 || rect.height < 24 || rect.height > 260) continue;
+        candidates.push({ el, rect, txt });
+      }
 
-        const lines = (dialog.innerText || '')
+      // Оставляем самые вложенные карточки
+      const leafCards = candidates.filter(
+        (c) => !candidates.some((other) => other.el !== c.el && c.el.contains(other.el)),
+      );
+
+      const items = [];
+      for (const { el: card, rect, txt } of leafCards) {
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+
+        let nearestCol = null;
+        let minColDist = Infinity;
+        for (const col of dayCols) {
+          const d = Math.abs(col.cx - cx);
+          if (d < minColDist) {
+            minColDist = d;
+            nearestCol = col;
+          }
+        }
+
+        let nearestRow = null;
+        let minRowDist = Infinity;
+        for (const row of lessonRows) {
+          const d = Math.abs(row.cy - cy);
+          if (d < minRowDist) {
+            minRowDist = d;
+            nearestRow = row;
+          }
+        }
+
+        if (!nearestCol || !nearestRow) continue;
+
+        const lines = txt
           .split('\n')
-          .map((l) => l.replace(/\s+/g, ' ').trim())
+          .map((l) => l.trim())
           .filter(Boolean);
 
-        let fullTeacher = null;
-        const tIdx = lines.findIndex((l) => /^преподавател/i.test(l));
-        if (tIdx !== -1) {
-          // Собираем строки с ФИО до следующего поля (Тип / Номер / Неделя / Занятия / Закрыть)
-          const teachers = [];
-          for (let j = tIdx + 1; j < lines.length; j++) {
-            const line = lines[j];
-            if (/^(тип|номер|неделя|занятия|аудитор|групп|закрыть)/i.test(line)) break;
-            if (line.length > 3) teachers.push(line);
+        let lessonType = null;
+        const restLines = [];
+        for (const line of lines) {
+          const tm = line.match(typeRe);
+          if (!lessonType && tm && line.length <= 12) {
+            lessonType = tm[1];
+          } else {
+            restLines.push(line);
           }
-          if (teachers.length > 0) fullTeacher = teachers.join(', ');
+        }
+        if (!lessonType) {
+          const tm = txt.match(typeRe);
+          if (tm) lessonType = tm[1];
         }
 
-        return { fullSubject, fullTeacher };
-      });
+        const teacherRe = /^[А-ЯЁ][а-яё-]+\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.?$/;
+        let teacher = null;
+        const subjectParts = [];
+        for (const line of restLines) {
+          if (!teacher && teacherRe.test(line)) {
+            teacher = line;
+          } else {
+            subjectParts.push(line);
+          }
+        }
 
-      if (modalData?.fullSubject && modalData.fullSubject.length >= 3) {
-        item.subject = modalData.fullSubject;
+        const subject = (subjectParts.join(' ') || restLines[0] || '').trim();
+        const titleAttr =
+          card.getAttribute('title') ||
+          card.querySelector('[title]')?.getAttribute('title') ||
+          '';
+
+        items.push({
+          day_of_week: nearestCol.day,
+          lesson_number: nearestRow.num,
+          start_time: nearestRow.start,
+          end_time: nearestRow.end,
+          lesson_type: lessonType,
+          subject: titleAttr && titleAttr.length > subject.length ? titleAttr.trim() : subject,
+          teacher: teacher || null,
+          cx: Math.round(cx),
+          cy: Math.round(cy),
+        });
       }
-      if (modalData?.fullTeacher && modalData.fullTeacher.length >= 5) {
-        item.teacher = modalData.fullTeacher;
-      }
 
-      await page.keyboard.press('Escape');
-      await page.waitForTimeout(150);
-    } catch {
-      // Если модалка не открылась — оставляем данные с карточки
-      await page.keyboard.press('Escape').catch(() => {});
-    }
-  }
+      return {
+        debug: {
+          dayCols: dayCols.length,
+          lessonRows: lessonRows.length,
+          leafCards: leafCards.length,
+        },
+        items,
+      };
+    });
 
-  const seenKeys = new Set();
-  const normalized = [];
-
-  for (const item of baseItems) {
-    const duration_minutes = calcDurationMinutes(item.start_time, item.end_time);
-    const external_key = makeExternalKey(
-      item.day_of_week,
-      item.lesson_number,
-      item.subject,
-      item.lesson_type
+    console.log(
+      `  Найдено карточек: ${rawLessons.items.length}, полных ФИО из API: ${fullNameMap.size}`,
     );
 
-    if (seenKeys.has(external_key)) continue;
-    seenKeys.add(external_key);
+    // Если после загрузки остались сокращённые ФИО — кликаем по карточкам, чтобы открыть модалку
+    const clickedTeachers = new Set();
+    for (const item of rawLessons.items) {
+      const currentResolved = resolveFullTeacher(fullNameMap, item.teacher);
+      if (!isAbbreviatedTeacher(currentResolved)) continue;
 
-    normalized.push({
-      day_of_week: item.day_of_week,
-      lesson_number: item.lesson_number,
-      subject: item.subject,
-      lesson_type: item.lesson_type,
-      teacher: item.teacher,
-      teacher_name: item.teacher,
-      start_time: item.start_time,
-      end_time: item.end_time,
-      duration_minutes,
-      source: 'kubsu',
-      external_key,
-    });
+      const tKey = normalizeShortFio(item.teacher);
+      if (clickedTeachers.has(tKey)) continue;
+      clickedTeachers.add(tKey);
+
+      try {
+        await page.mouse.click(item.cx, item.cy);
+        await page.waitForTimeout(700);
+
+        const bodyText = await page.evaluate(() => document.body?.innerText || '');
+        collectFullNamesFromText(fullNameMap, bodyText);
+
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(250);
+      } catch {
+        // ignore click issues
+      }
+    }
+
+    console.log(`  Итого полных ФИО в словаре: ${fullNameMap.size}`);
+
+    const seenKeys = new Set();
+    const normalized = [];
+
+    for (const item of rawLessons.items) {
+      const fullTeacher = resolveFullTeacher(fullNameMap, item.teacher);
+      const duration_minutes = calcDurationMinutes(item.start_time, item.end_time);
+      const external_key = makeExternalKey(
+        item.day_of_week,
+        item.lesson_number,
+        item.subject,
+        item.lesson_type,
+      );
+      if (seenKeys.has(external_key)) continue;
+      seenKeys.add(external_key);
+
+      normalized.push({
+        day_of_week: item.day_of_week,
+        lesson_number: item.lesson_number,
+        start_time: item.start_time,
+        end_time: item.end_time,
+        duration_minutes,
+        subject: item.subject,
+        lesson_type: item.lesson_type,
+        teacher: fullTeacher,
+        teacher_name: fullTeacher,
+        source: 'kubsu',
+        external_key,
+      });
+    }
+
+    return normalized;
+  } finally {
+    page.off('response', onResponse);
   }
-
-  return normalized;
 }
 
-async function syncGroupToSupabase(group, scrapedLessons) {
-  const { data: existingRows, error: fetchErr } = await supabase
-    .from('schedule_items')
-    .select(
-      'id, external_key, day_of_week, lesson_number, subject, lesson_type, teacher_name, start_time, end_time, duration_minutes, room, source'
+function fingerprintRows(rows) {
+  return [...rows]
+    .sort((a, b) => (a.external_key || '').localeCompare(b.external_key || ''))
+    .map((r) =>
+      JSON.stringify([
+        r.external_key || '',
+        r.day_of_week,
+        r.lesson_number ?? null,
+        (r.start_time || '').slice(0, 5),
+        (r.end_time || '').slice(0, 5),
+        r.duration_minutes ?? null,
+        r.subject || '',
+        r.lesson_type || null,
+        r.teacher_name || r.teacher || null,
+        r.room || null,
+      ]),
     )
-    .eq('group_id', group.id);
-
-  if (fetchErr) throw fetchErr;
-
-  const allExisting = existingRows || [];
-  const kubsuExisting = allExisting.filter((r) => r.source === 'kubsu');
-  const existingByKey = new Map(kubsuExisting.map((r) => [r.external_key, r]));
-
-  // Запоминаем выставленные вручную аудитории по слоту (день + номер пары) и по ключу
-  const roomBySlot = new Map();
-  for (const r of allExisting) {
-    if (r.room && r.room.trim()) {
-      const slotKey = `${r.day_of_week}:${r.lesson_number ?? normTime(r.start_time)}`;
-      if (!roomBySlot.has(slotKey)) roomBySlot.set(slotKey, r.room.trim());
-    }
-  }
-
-  const incomingKeys = new Set(scrapedLessons.map((l) => l.external_key));
-  const toUpsert = [];
-
-  for (const l of scrapedLessons) {
-    const prev = existingByKey.get(l.external_key);
-    const slotKey = `${l.day_of_week}:${l.lesson_number}`;
-    const preservedRoom = prev?.room || roomBySlot.get(slotKey) || null;
-
-    const changed =
-      !prev ||
-      prev.day_of_week !== l.day_of_week ||
-      prev.lesson_number !== l.lesson_number ||
-      prev.subject !== l.subject ||
-      (prev.lesson_type || null) !== (l.lesson_type || null) ||
-      (prev.teacher_name || null) !== (l.teacher_name || null) ||
-      normTime(prev.start_time) !== normTime(l.start_time) ||
-      normTime(prev.end_time) !== normTime(l.end_time) ||
-      (prev.room || null) !== preservedRoom;
-
-    if (changed) {
-      toUpsert.push({
-        group_id: group.id,
-        ...l,
-        room: preservedRoom,
-      });
-    }
-  }
-
-  const staleIds = kubsuExisting
-    .filter((r) => r.external_key && !incomingKeys.has(r.external_key))
-    .map((r) => r.id);
-
-  // Если новых/изменённых/удалённых пар нет — вообще не трогаем базу (никакого спама)
-  if (toUpsert.length === 0 && staleIds.length === 0) {
-    console.log(
-      `✓ ${group.name} (ID ${group.external_group_id}): изменений нет (${scrapedLessons.length} пар), запись в БД пропущена.`
-    );
-    return;
-  }
-
-  if (toUpsert.length > 0) {
-    const { error: upsertErr } = await supabase
-      .from('schedule_items')
-      .upsert(toUpsert, { onConflict: 'group_id,external_key' });
-    if (upsertErr) throw upsertErr;
-  }
-
-  if (staleIds.length > 0) {
-    const { error: delErr } = await supabase
-      .from('schedule_items')
-      .delete()
-      .in('id', staleIds);
-    if (delErr) throw delErr;
-  }
-
-  await supabase
-    .from('groups')
-    .update({ last_synced_at: new Date().toISOString() })
-    .eq('id', group.id);
-
-  console.log(
-    `✓ ${group.name} (ID ${group.external_group_id}): обновлено/добавлено: ${toUpsert.length}, удалено: ${staleIds.length}`
-  );
+    .join('\n');
 }
 
 async function main() {
@@ -387,52 +401,102 @@ async function main() {
     .from('groups')
     .select('id, name, external_group_id, schedule_mode')
     .not('external_group_id', 'is', null)
-    .order('name', { ascending: true });
+    .eq('schedule_mode', 'auto');
 
-  if (error) throw error;
+  if (error) {
+    console.error('Ошибка загрузки групп:', error);
+    process.exit(1);
+  }
+
   if (!groups || groups.length === 0) {
-    console.log('Нет групп с заданным external_group_id.');
-    return;
-  }
-
-  const autoGroups = groups.filter((g) => g.schedule_mode === 'auto');
-  const manualGroups = groups.filter((g) => g.schedule_mode !== 'auto');
-
-  for (const mg of manualGroups) {
-    console.log(`⏭ ${mg.name}: ручной режим — пропущено.`);
-  }
-
-  if (autoGroups.length === 0) {
-    console.log('Нет групп в режиме автозаполнения (auto).');
+    console.log('Нет групп с включённым автозаполнением (schedule_mode = auto). Пропуск.');
     return;
   }
 
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
     locale: 'ru-RU',
-    timezoneId: 'Europe/Moscow',
-    viewport: { width: 1600, height: 2200 },
   });
   const page = await context.newPage();
 
-  let failed = 0;
-  for (const group of autoGroups) {
-    try {
-      const lessons = await scrapeGroupSchedule(page, group.external_group_id);
-      await syncGroupToSupabase(group, lessons);
-    } catch (err) {
-      failed += 1;
-      console.error(`✗ Ошибка для ${group.name} (${group.external_group_id}):`, err);
+  try {
+    for (const group of groups) {
+      try {
+        const scraped = await scrapeGroup(page, group.external_group_id);
+        if (scraped.length === 0) {
+          console.log(`⚠ ${group.name}: пары не найдены, база не изменена.`);
+          continue;
+        }
+
+        // Загружаем текущие kubsu-пары этой группы (чтобы сохранить аудитории и сравнить diff)
+        const { data: existingRows, error: exErr } = await supabase
+          .from('schedule_items')
+          .select(
+            'id, external_key, day_of_week, lesson_number, start_time, end_time, duration_minutes, subject, lesson_type, teacher, teacher_name, room',
+          )
+          .eq('group_id', group.id)
+          .eq('source', 'kubsu');
+
+        if (exErr) throw exErr;
+
+        const existing = existingRows || [];
+        const roomByKey = new Map();
+        const roomBySlot = new Map();
+        for (const row of existing) {
+          if (row.room) {
+            if (row.external_key) roomByKey.set(row.external_key, row.room);
+            roomBySlot.set(`${row.day_of_week}:${row.lesson_number ?? ''}`, row.room);
+          }
+        }
+
+        const nextRows = scraped.map((item) => {
+          const preservedRoom =
+            roomByKey.get(item.external_key) ||
+            roomBySlot.get(`${item.day_of_week}:${item.lesson_number ?? ''}`) ||
+            null;
+          return {
+            group_id: group.id,
+            ...item,
+            room: preservedRoom,
+          };
+        });
+
+        // Diff-проверка: если ничего не изменилось — ничего не пишем в БД
+        if (fingerprintRows(existing) === fingerprintRows(nextRows)) {
+          console.log(`✓ ${group.name}: без изменений (${nextRows.length} пар), запись пропущена.`);
+          continue;
+        }
+
+        const { error: upsertErr } = await supabase
+          .from('schedule_items')
+          .upsert(nextRows, { onConflict: 'group_id,external_key' });
+
+        if (upsertErr) throw upsertErr;
+
+        // Удаляем старые kubsu-пары, которых больше нет в расписании
+        const nextKeys = new Set(nextRows.map((r) => r.external_key));
+        const obsoleteIds = existing
+          .filter((r) => r.external_key && !nextKeys.has(r.external_key))
+          .map((r) => r.id);
+
+        if (obsoleteIds.length > 0) {
+          await supabase.from('schedule_items').delete().in('id', obsoleteIds);
+        }
+
+        await supabase
+          .from('groups')
+          .update({ last_synced_at: new Date().toISOString() })
+          .eq('id', group.id);
+
+        console.log(`✓ ${group.name}: обновлено ${nextRows.length} пар (удалено устаревших: ${obsoleteIds.length}).`);
+      } catch (err) {
+        console.error(`✗ Ошибка для ${group.name} (${group.external_group_id}):`, err);
+      }
     }
+  } finally {
+    await browser.close();
   }
-
-  await browser.close();
-
-  if (failed > 0) process.exit(1);
-  console.log('Синхронизация завершена.');
 }
 
-main().catch((err) => {
-  console.error('Критическая ошибка синхронизации:', err);
-  process.exit(1);
-});
+main();
