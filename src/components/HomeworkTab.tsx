@@ -13,6 +13,7 @@ type ScheduleItemWithNum = ScheduleItem & {
 interface HomeworkTabProps {
   supabase: SupabaseClient;
   groupId: string;
+  accountId?: string;
   currentProfile: Profile | null;
   schedule: ScheduleItem[];
   homework: HomeworkItem[];
@@ -43,9 +44,9 @@ function addDaysIso(baseIso: string, deltaDays: number): string {
   return `${y}-${m}-${day}`;
 }
 
-function loadDoneIds(groupId: string): Set<string> {
+function loadDoneIds(accountId: string, groupId: string): Set<string> {
   try {
-    const raw = localStorage.getItem(`edu_diary_done_hw_${groupId}`);
+    const raw = localStorage.getItem(`edu_diary_done_hw_${accountId}_${groupId}`);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
@@ -54,9 +55,12 @@ function loadDoneIds(groupId: string): Set<string> {
   }
 }
 
-function saveDoneIds(groupId: string, ids: Set<string>): void {
+function saveDoneIds(accountId: string, groupId: string, ids: Set<string>): void {
   try {
-    localStorage.setItem(`edu_diary_done_hw_${groupId}`, JSON.stringify(Array.from(ids)));
+    localStorage.setItem(
+      `edu_diary_done_hw_${accountId}_${groupId}`,
+      JSON.stringify(Array.from(ids)),
+    );
   } catch {
     // ignore storage errors
   }
@@ -65,6 +69,7 @@ function saveDoneIds(groupId: string, ids: Set<string>): void {
 export const HomeworkTab: React.FC<HomeworkTabProps> = ({
   supabase,
   groupId,
+  accountId = 'guest',
   currentProfile,
   schedule,
   homework,
@@ -73,7 +78,7 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
   onMutated,
 }) => {
   const [filterMode, setFilterMode] = useState<'upcoming' | 'all'>('upcoming');
-  const [doneIds, setDoneIds] = useState<Set<string>>(() => loadDoneIds(groupId));
+  const [doneIds, setDoneIds] = useState<Set<string>>(() => loadDoneIds(accountId, groupId));
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -86,8 +91,8 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
   const today = getTodayIsoDate();
 
   useEffect(() => {
-    setDoneIds(loadDoneIds(groupId));
-  }, [groupId]);
+    setDoneIds(loadDoneIds(accountId, groupId));
+  }, [accountId, groupId]);
 
   const toggleDone = (hwId: string) => {
     setDoneIds((prev) => {
@@ -97,7 +102,7 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
       } else {
         next.add(hwId);
       }
-      saveDoneIds(groupId, next);
+      saveDoneIds(accountId, groupId, next);
       return next;
     });
   };
@@ -177,7 +182,6 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
   const openCreate = () => {
     setError(null);
     setEditingId(null);
-    // Берём ближайший учебный день (предпочтительно завтра или ближайший после сегодня)
     const defaultDate = quickDates[1]?.iso || quickDates[0]?.iso || today;
     const defaultDow = getDayOfWeekFromIso(defaultDate);
     const firstLesson = sortedSchedule.find((s) => s.day_of_week === defaultDow);
