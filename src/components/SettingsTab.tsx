@@ -1,7 +1,7 @@
-import React from 'react';
-import { LogOut, UserCheck, Users } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { BookOpen, Check, LogOut, UserCheck, Users } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { AccountRecord, GroupRecord, Profile } from '../types/database';
+import type { AccountRecord, GroupRecord, Profile, UserRole } from '../types/database';
 import { ROLE_LABELS, isAdminAccount } from '../lib/permissions';
 import type { UiSettings } from '../lib/theme';
 import { AppearancePanel } from './AppearancePanel';
@@ -21,6 +21,14 @@ interface SettingsTabProps {
   onMutated: () => Promise<void>;
 }
 
+interface GroupMemberPerm {
+  id: string;
+  full_name: string;
+  login: string;
+  role: UserRole;
+  can_manage_homework: boolean;
+}
+
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   supabase,
   account,
@@ -34,6 +42,61 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onMutated,
 }) => {
   const isAdmin = isAdminAccount(account);
+  const isHeadman = account.role === 'headman';
+
+  const [members, setMembers] = useState<GroupMemberPerm[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [permError, setPermError] = useState<string | null>(null);
+
+  const loadGroupMembers = useCallback(async () => {
+    if (!isHeadman || !activeGroup) return;
+    setMembersLoading(true);
+    setPermError(null);
+    const { data, error } = await supabase.rpc('headman_list_group_accounts', {
+      p_group_id: activeGroup.id,
+    });
+    setMembersLoading(false);
+    if (error) {
+      setPermError(error.message);
+      return;
+    }
+    if (data?.ok && Array.isArray(data.accounts)) {
+      setMembers(data.accounts as GroupMemberPerm[]);
+    } else if (data?.error) {
+      setPermError(data.error);
+    }
+  }, [supabase, isHeadman, activeGroup]);
+
+  useEffect(() => {
+    void loadGroupMembers();
+  }, [loadGroupMembers]);
+
+  const handleToggleHwPermission = async (member: GroupMemberPerm) => {
+    setBusyId(member.id);
+    setPermError(null);
+    const nextVal = !member.can_manage_homework;
+
+    const { data, error } = await supabase.rpc('headman_set_homework_permission', {
+      p_account_id: member.id,
+      p_can_manage_homework: nextVal,
+    });
+
+    setBusyId(null);
+    if (error) {
+      setPermError(error.message);
+      return;
+    }
+    if (!data?.ok) {
+      setPermError(data?.error || 'Не удалось обновить права');
+      return;
+    }
+
+    setMembers((prev) =>
+      prev.map((m) => (m.id === member.id ? { ...m, can_manage_homework: nextVal } : m)),
+    );
+    await onMutated();
+  };
 
   return (
     <div className="space-y-5">
@@ -100,7 +163,73 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         )}
       </section>
 
-      {/* 3. Закрытый модуль администрирования (только для Администратора) */}
+      {/* 3. Панель Старосты: выдача прав на ведение ДЗ внутри своей группы */}
+      {isHeadman && activeGroup && (
+        <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
+          <div className="flex items-center gap-2">
+            <BookOpen size={18} className="text-accent-bright shrink-0" />
+            <div>
+              <h2 className="text-base font-bold text-ink-primary">Права на выдачу ДЗ</h2>
+              <p className="text-xs text-ink-secondary">
+                Выберите участников группы {activeGroup.name}, которые смогут добавлять и
+                редактировать домашние задания
+              </p>
+            </div>
+          </div>
+
+          {permError && (
+            <div className="p-2.5 rounded-lg bg-accent-muted border border-accent text-xs text-ink-primary">
+              {permError}
+            </div>
+          )}
+
+          {membersLoading ? (
+            <div className="text-xs text-ink-secondary">Загрузка списка группы...</div>
+          ) : members.length === 0 ? (
+            <div className="text-xs text-ink-secondary">
+              В группе пока нет активных учётных записей студентов.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+              {members.map((m) => {
+                const busy = busyId === m.id;
+                return (
+                  <div
+                    key={m.id}
+                    className="p-3 rounded-lg bg-bg-primary border border-line flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-ink-primary truncate">
+                        {m.full_name}
+                      </div>
+                      <div className="text-xs text-ink-secondary">
+                        <span className="font-mono text-ink-primary">{m.login}</span> •{' '}
+                        {ROLE_LABELS[m.role]}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleToggleHwPermission(m)}
+                      className={`touch-target px-3 py-2 rounded-lg text-xs font-semibold border flex items-center gap-1.5 shrink-0 disabled:opacity-50 ${
+                        m.can_manage_homework
+                          ? 'bg-accent text-white border-accent-bright'
+                          : 'bg-bg-elevated text-ink-secondary border-line'
+                      }`}
+                    >
+                      {m.can_manage_homework && <Check size={14} />}
+                      <span>{m.can_manage_homework ? 'Право на ДЗ' : 'Выдать ДЗ'}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 4. Закрытый модуль администрирования (только для Администратора) */}
       {isAdmin && (
         <>
           <AdminAccountsPanel
