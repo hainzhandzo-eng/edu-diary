@@ -29,6 +29,31 @@ function esc(s) {
     .replace(/>/g, '&gt;');
 }
 
+function escAttr(s) {
+  return esc(s).replace(/"/g, '&quot;');
+}
+
+function formatSize(bytes) {
+  const n = Number(bytes);
+  if (!n || Number.isNaN(n)) return '';
+  if (n < 1024) return `${n} Б`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} КБ`;
+  return `${(n / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+function formatAttachments(attachments) {
+  if (!Array.isArray(attachments) || attachments.length === 0) return '';
+  const lines = attachments
+    .filter((a) => a && (a.download_url || a.url))
+    .map((a) => {
+      const href = escAttr(a.download_url || a.url);
+      const name = esc(a.name || 'Скачать файл');
+      const size = a.size ? ` (${formatSize(a.size)})` : '';
+      return `📎 <a href="${href}">${name}</a>${size}`;
+    });
+  return lines.length > 0 ? '\n' + lines.join('\n') : '';
+}
+
 function htmlToPlain(html) {
   return String(html || '')
     .replace(/<(br|\/p|\/li)[^>]*>/gi, '\n')
@@ -128,13 +153,18 @@ async function sendHomework(token, chatId) {
 
   let text = `<b>📚 Ближайшие ДЗ (${esc(data.group_name)})</b>\n`;
   for (const hw of items.slice(0, 10)) {
-    text += `\n📌 <b>${esc(hw.subject)}</b> (к ${hw.due_date})\n${esc(htmlToPlain(hw.content_html))}\n`;
+    const body = esc(htmlToPlain(hw.content_html));
+    const files = formatAttachments(hw.attachments);
+    const block = `\n📌 <b>${esc(hw.subject)}</b> (к ${esc(hw.due_date)})${body ? `\n${body}` : ''}${files}\n`;
+    if (text.length + block.length > 3950) break;
+    text += block;
   }
 
   await tg(token, 'sendMessage', {
     chat_id: chatId,
-    text: text.slice(0, 4000),
+    text,
     parse_mode: 'HTML',
+    disable_web_page_preview: true,
     reply_markup: MAIN_MENU,
   });
 }
