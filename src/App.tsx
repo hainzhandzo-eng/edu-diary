@@ -285,7 +285,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeTab === 'attendance' && activeGroup && (
+        {activeTab === 'attendance' && activeGroup && (
             <AttendanceTab
               supabase={supabase}
               groupId={activeGroup.id}
@@ -294,6 +294,7 @@ export const App: React.FC = () => {
               schedule={activeSchedule}
               attendance={attendance}
               canMark={canMarkAttendance(account, activeGroup.id)}
+              isStudent={account.role === 'student'}
               onMutated={handleMutated}
             />
           )}
