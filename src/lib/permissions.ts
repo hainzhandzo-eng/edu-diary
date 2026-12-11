@@ -15,11 +15,7 @@ export function canManageHomework(account: AccountRecord | null, groupId: string
   if (!account) return false;
   if (account.role === 'admin') return true;
   if (account.group_id !== groupId) return false;
-  return (
-    account.role === 'headman' ||
-    account.role === 'responsible' ||
-    account.can_manage_homework
-  );
+  return account.role === 'headman' || account.can_manage_homework;
 }
 
 export function canMarkAttendance(account: AccountRecord | null, groupId: string): boolean {
