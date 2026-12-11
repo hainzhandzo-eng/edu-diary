@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   MonitorSmartphone,
   RefreshCw,
@@ -26,6 +26,29 @@ interface ActiveSessionItem {
 
 interface AdminDevicesPanelProps {
   supabase: SupabaseClient;
+}
+
+type PresenceState = 'online' | 'recent' | 'offline';
+
+function getPresence(s: ActiveSessionItem): {
+  state: PresenceState;
+  label: string;
+  diffMinutes: number;
+} {
+  if (s.is_current) {
+    return { state: 'online', label: 'В сети', diffMinutes: 0 };
+  }
+  const lastMs = new Date(s.last_seen_at).getTime();
+  const diffMs = Number.isNaN(lastMs) ? Infinity : Math.max(0, Date.now() - lastMs);
+  const diffMinutes = Math.floor(diffMs / 60000);
+
+  if (diffMinutes <= 5) {
+    return { state: 'online', label: 'В сети', diffMinutes };
+  }
+  if (diffMinutes <= 30) {
+    return { state: 'recent', label: `${diffMinutes} мин назад`, diffMinutes };
+  }
+  return { state: 'offline', label: 'Не в сети', diffMinutes };
 }
 
 function formatDateTimeRu(iso: string): string {
@@ -111,6 +134,7 @@ export const AdminDevicesPanel: React.FC<AdminDevicesPanelProps> = ({ supabase }
       'Роль',
       'Группа',
       'Устройство',
+      'Статус',
       'Вход',
       'Последняя активность',
       'Действует до',
@@ -121,6 +145,7 @@ export const AdminDevicesPanel: React.FC<AdminDevicesPanelProps> = ({ supabase }
       ROLE_LABELS[s.role] || s.role,
       s.group_name || 'Все группы',
       s.device_info,
+      getPresence(s).label,
       formatDateTimeRu(s.created_at),
       formatDateTimeRu(s.last_seen_at),
       formatDateTimeRu(s.expires_at),
@@ -150,6 +175,22 @@ export const AdminDevicesPanel: React.FC<AdminDevicesPanelProps> = ({ supabase }
     );
   };
 
+  const sortedSessions = useMemo(() => {
+    const rank: Record<PresenceState, number> = { online: 0, recent: 1, offline: 2 };
+    return [...sessions]
+      .map((session) => ({ session, presence: getPresence(session) }))
+      .sort((a, b) => {
+        if (a.session.is_current !== b.session.is_current) {
+          return a.session.is_current ? -1 : 1;
+        }
+        if (rank[a.presence.state] !== rank[b.presence.state]) {
+          return rank[a.presence.state] - rank[b.presence.state];
+        }
+        return b.session.last_seen_at.localeCompare(a.session.last_seen_at);
+      });
+  }, [sessions]);
+
+  const onlineNowCount = sortedSessions.filter((x) => x.presence.state === 'online').length;
   const uniqueAccounts = new Set(sessions.map((s) => s.account_id)).size;
 
   return (
@@ -161,10 +202,19 @@ export const AdminDevicesPanel: React.FC<AdminDevicesPanelProps> = ({ supabase }
             <h2 className="text-base font-bold text-ink-primary">
               Активные устройства и сессии
             </h2>
-            <p className="text-xs text-ink-secondary">
-              Устройств: <span className="text-ink-primary font-semibold">{sessions.length}</span> •
-              Учёток онлайн:{' '}
-              <span className="text-ink-primary font-semibold">{uniqueAccounts}</span>
+            <p className="text-xs text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+              <span className="inline-flex items-center gap-1.5 text-emerald-400 font-semibold">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+                Сейчас в сети: {onlineNowCount}
+              </span>
+              <span>•</span>
+              <span>
+                Сессий: <span className="text-ink-primary font-semibold">{sessions.length}</span>
+              </span>
+              <span>•</span>
+              <span>
+                Учёток: <span className="text-ink-primary font-semibold">{uniqueAccounts}</span>
+              </span>
             </p>
           </div>
         </div>
@@ -218,51 +268,79 @@ export const AdminDevicesPanel: React.FC<AdminDevicesPanelProps> = ({ supabase }
         </div>
       )}
 
-      {sessions.length === 0 ? (
+      {sortedSessions.length === 0 ? (
         <div className="text-xs text-ink-secondary">Нет активных сессий.</div>
       ) : (
         <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-          {sessions.map((s) => (
-            <div
-              key={s.token}
-              className="p-3 rounded-lg bg-bg-primary border border-line flex items-start justify-between gap-2"
-            >
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="font-semibold text-sm text-ink-primary truncate">
-                    {s.full_name}
-                  </span>
-                  {s.is_current && (
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-accent text-white">
-                      Это устройство
-                    </span>
-                  )}
-                </div>
-                <div className="text-xs text-ink-secondary">
-                  <span className="font-mono text-ink-primary">{s.login}</span> •{' '}
-                  {ROLE_LABELS[s.role]}
-                  {s.group_name ? ` • ${s.group_name}` : ''}
-                </div>
-                <div className="text-xs text-ink-primary">{s.device_info}</div>
-                <div className="text-[11px] text-ink-muted">
-                  Вход: {formatDateTimeRu(s.created_at)} • Активность:{' '}
-                  {formatDateTimeRu(s.last_seen_at)}
-                </div>
-              </div>
+          {sortedSessions.map(({ session: s, presence }) => {
+            const isOnline = presence.state === 'online';
+            const isRecent = presence.state === 'recent';
 
-              {!s.is_current && (
-                <button
-                  type="button"
-                  onClick={() => handleRevoke(s)}
-                  className="touch-target px-2.5 py-2 rounded-lg bg-bg-elevated border border-line text-xs font-semibold text-accent-bright flex items-center gap-1 shrink-0"
-                  title="Завершить эту сессию"
-                >
-                  <LogOut size={14} />
-                  <span>Выкинуть</span>
-                </button>
-              )}
-            </div>
-          ))}
+            const dotClass = isOnline
+              ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.95)] ring-2 ring-emerald-500/35'
+              : isRecent
+                ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.7)] ring-2 ring-amber-500/25'
+                : 'bg-zinc-500';
+
+            const badgeClass = isOnline
+              ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
+              : isRecent
+                ? 'bg-amber-500/15 text-amber-400 border-amber-500/40'
+                : 'bg-bg-elevated text-ink-muted border-line';
+
+            return (
+              <div
+                key={s.token}
+                className={`p-3 rounded-lg bg-bg-primary border flex items-start justify-between gap-2 ${
+                  isOnline ? 'border-emerald-500/40' : 'border-line'
+                }`}
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}`}
+                      title={presence.label}
+                    />
+                    <span className="font-semibold text-sm text-ink-primary truncate">
+                      {s.full_name}
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${badgeClass}`}
+                    >
+                      {presence.label}
+                    </span>
+                    {s.is_current && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-accent text-white">
+                        Это устройство
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-ink-secondary">
+                    <span className="font-mono text-ink-primary">{s.login}</span> •{' '}
+                    {ROLE_LABELS[s.role]}
+                    {s.group_name ? ` • ${s.group_name}` : ''}
+                  </div>
+                  <div className="text-xs text-ink-primary">{s.device_info}</div>
+                  <div className="text-[11px] text-ink-muted">
+                    Вход: {formatDateTimeRu(s.created_at)} • Активность:{' '}
+                    {formatDateTimeRu(s.last_seen_at)}
+                  </div>
+                </div>
+
+                {!s.is_current && (
+                  <button
+                    type="button"
+                    onClick={() => handleRevoke(s)}
+                    className="touch-target px-2.5 py-2 rounded-lg bg-bg-elevated border border-line text-xs font-semibold text-accent-bright flex items-center gap-1 shrink-0"
+                    title="Завершить эту сессию"
+                  >
+                    <LogOut size={14} />
+                    <span>Выкинуть</span>
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </section>
