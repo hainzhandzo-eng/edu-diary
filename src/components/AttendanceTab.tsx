@@ -12,6 +12,7 @@ interface AttendanceTabProps {
   schedule: ScheduleItem[];
   attendance: AttendanceRecord[];
   canMark: boolean;
+  isStudent?: boolean;
   onMutated: () => Promise<void>;
 }
 
@@ -61,12 +62,14 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   schedule,
   attendance,
   canMark,
+  isStudent = false,
   onMutated,
 }) => {
   const defaultRange = useMemo(() => getDefaultAcademicYearRange(), []);
+  const todayIso = getTodayIsoDate();
 
   const [mode, setMode] = useState<ViewMode>('mark');
-  const [lessonDate, setLessonDate] = useState<string>(getTodayIsoDate());
+  const [lessonDate, setLessonDate] = useState<string>(todayIso);
   const [selectedScheduleId, setSelectedScheduleId] = useState<string>('');
   const [busyStudentId, setBusyStudentId] = useState<string | null>(null);
 
@@ -75,8 +78,15 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   const [dateTo, setDateTo] = useState<string>(defaultRange.to);
   const [summaryQuery, setSummaryQuery] = useState<string>('');
 
-  // ШАГ 3: Показываем ТОЛЬКО пары, которые стоят в расписании в день недели выбранной даты
-  const selectedDayOfWeek = useMemo(() => getDayOfWeekFromIso(lessonDate), [lessonDate]);
+  // Для студента жёстко фиксируем режим «Отметка» и сегодняшнюю дату
+  const effectiveMode: ViewMode = isStudent ? 'mark' : mode;
+  const effectiveLessonDate = isStudent ? todayIso : lessonDate;
+
+  // Показываем ТОЛЬКО пары, которые стоят в расписании в день недели выбранной даты
+  const selectedDayOfWeek = useMemo(
+    () => getDayOfWeekFromIso(effectiveLessonDate),
+    [effectiveLessonDate],
+  );
   const selectedDayName =
     DAYS_OF_WEEK.find((d) => d.value === selectedDayOfWeek)?.full || '';
 
@@ -95,12 +105,12 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   const attendanceByStudent = useMemo(() => {
     const map = new Map<string, AttendanceRecord>();
     for (const rec of attendance) {
-      if (rec.lesson_date === lessonDate && rec.schedule_item_id === activeScheduleId) {
+      if (rec.lesson_date === effectiveLessonDate && rec.schedule_item_id === activeScheduleId) {
         map.set(rec.student_id, rec);
       }
     }
     return map;
-  }, [attendance, lessonDate, activeScheduleId]);
+  }, [attendance, effectiveLessonDate, activeScheduleId]);
 
   const sortedStudents = useMemo(
     () => [...profiles].sort((a, b) => a.full_name.localeCompare(b.full_name, 'ru')),
@@ -115,10 +125,15 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     return m;
   }, [schedule]);
 
-  const absentCount = sortedStudents.filter((s) => attendanceByStudent.get(s.id)?.is_absent).length;
+  const absentCount = sortedStudents.filter(
+    (s) => attendanceByStudent.get(s.id)?.is_absent,
+  ).length;
 
-  // ШАГ 2: Сводка за выбранный период (dateFrom .. dateTo)
+  // Сводка за выбранный период (доступна только не-студентам)
   const periodSummary = useMemo(() => {
+    if (isStudent) {
+      return { rows: [], totalAbsences: 0, studentsWithAbsences: 0 };
+    }
     const q = summaryQuery.trim().toLowerCase();
 
     const filteredAbsences = attendance.filter((rec) => {
@@ -165,7 +180,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     const studentsWithAbsences = rows.filter((r) => r.records.length > 0).length;
 
     return { rows, totalAbsences, studentsWithAbsences };
-  }, [attendance, sortedStudents, dateFrom, dateTo, summaryQuery, scheduleById]);
+  }, [isStudent, attendance, sortedStudents, dateFrom, dateTo, summaryQuery, scheduleById]);
 
   const toggleAbsent = async (student: Profile) => {
     if (!canMark || !activeScheduleId) return;
@@ -179,7 +194,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
         group_id: groupId,
         schedule_item_id: activeScheduleId,
         student_id: student.id,
-        lesson_date: lessonDate,
+        lesson_date: effectiveLessonDate,
         is_absent: nextAbsent,
         note: existing?.note ?? null,
         marked_by: currentProfile?.id ?? null,
@@ -200,7 +215,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
         group_id: groupId,
         schedule_item_id: activeScheduleId,
         student_id: student.id,
-        lesson_date: lessonDate,
+        lesson_date: effectiveLessonDate,
         is_absent: existing?.is_absent ?? true,
         note: note.trim() || null,
         marked_by: currentProfile?.id ?? null,
@@ -212,35 +227,37 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Переключатель: Отметка на паре / Сводка за период */}
-      <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={() => setMode('mark')}
-          className={`touch-target px-3 py-2.5 rounded-xl text-sm font-bold border flex items-center justify-center gap-1.5 ${
-            mode === 'mark'
-              ? 'bg-accent text-white border-accent-bright'
-              : 'bg-bg-surface text-ink-secondary border-line'
-          }`}
-        >
-          <ClipboardCheck size={16} />
-          <span>Отметка</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('summary')}
-          className={`touch-target px-3 py-2.5 rounded-xl text-sm font-bold border flex items-center justify-center gap-1.5 ${
-            mode === 'summary'
-              ? 'bg-accent text-white border-accent-bright'
-              : 'bg-bg-surface text-ink-secondary border-line'
-          }`}
-        >
-          <CalendarRange size={16} />
-          <span>Сводка за период</span>
-        </button>
-      </div>
+      {/* Переключатель: Отметка на паре / Сводка за период (скрыт для студента) */}
+      {!isStudent && (
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setMode('mark')}
+            className={`touch-target px-3 py-2.5 rounded-xl text-sm font-bold border flex items-center justify-center gap-1.5 ${
+              effectiveMode === 'mark'
+                ? 'bg-accent text-white border-accent-bright'
+                : 'bg-bg-surface text-ink-secondary border-line'
+            }`}
+          >
+            <ClipboardCheck size={16} />
+            <span>Отметка</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('summary')}
+            className={`touch-target px-3 py-2.5 rounded-xl text-sm font-bold border flex items-center justify-center gap-1.5 ${
+              effectiveMode === 'summary'
+                ? 'bg-accent text-white border-accent-bright'
+                : 'bg-bg-surface text-ink-secondary border-line'
+            }`}
+          >
+            <CalendarRange size={16} />
+            <span>Сводка за период</span>
+          </button>
+        </div>
+      )}
 
-      {mode === 'mark' ? (
+      {effectiveMode === 'mark' ? (
         <>
           <div className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -248,15 +265,22 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                 <label className="block text-xs text-ink-secondary mb-1">
                   Дата занятия ({selectedDayName})
                 </label>
-                <input
-                  type="date"
-                  value={lessonDate}
-                  onChange={(e) => {
-                    setLessonDate(e.target.value);
-                    setSelectedScheduleId('');
-                  }}
-                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
-                />
+                {isStudent ? (
+                  <div className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary flex items-center justify-between text-sm">
+                    <span className="font-semibold">{formatRuDate(effectiveLessonDate)}</span>
+                    <span className="text-xs text-accent-bright font-semibold">Сегодня</span>
+                  </div>
+                ) : (
+                  <input
+                    type="date"
+                    value={effectiveLessonDate}
+                    onChange={(e) => {
+                      setLessonDate(e.target.value);
+                      setSelectedScheduleId('');
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                  />
+                )}
               </div>
 
               <div>
@@ -289,13 +313,15 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
 
           {!canMark && (
             <div className="p-3 rounded-lg bg-bg-surface border border-line text-xs text-ink-secondary">
-              Режим просмотра. Отмечать пропуски может Староста или участник с выданным правом.
+              {isStudent
+                ? 'Режим просмотра: для студента доступен журнал только за сегодняшний день.'
+                : 'Режим просмотра. Отмечать пропуски может Староста или участник с выданным правом.'}
             </div>
           )}
 
           {daySchedule.length === 0 ? (
             <div className="p-6 rounded-xl bg-bg-surface border border-line text-center text-ink-secondary">
-              На {selectedDayName.toLowerCase()} ({formatRuDate(lessonDate)}) в расписании пар нет.
+              На {selectedDayName.toLowerCase()} ({formatRuDate(effectiveLessonDate)}) в расписании пар нет.
             </div>
           ) : (
             <div className="space-y-2">
@@ -341,7 +367,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
 
                     {isAbsent && canMark && (
                       <input
-                        key={`${student.id}-${lessonDate}-${activeScheduleId}`}
+                        key={`${student.id}-${effectiveLessonDate}-${activeScheduleId}`}
                         type="text"
                         defaultValue={rec?.note || ''}
                         onBlur={(e) => updateNote(student, e.target.value)}
@@ -359,7 +385,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
           )}
         </>
       ) : (
-        /* ШАГ 2: Сводка за произвольный период (От / До) */
+        /* Сводка за произвольный период (От / До) */
         <div className="space-y-4">
           <div className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
             <div className="grid grid-cols-2 gap-2.5">
