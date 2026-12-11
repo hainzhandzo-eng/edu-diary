@@ -1,13 +1,36 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Pencil, Trash2, Calendar, X, Check } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  Calendar,
+  X,
+  Check,
+  Paperclip,
+  FileText,
+  Download,
+  ExternalLink,
+  Loader2,
+} from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { HomeworkItem, Profile, ScheduleItem } from '../types/database';
 import { RichTextEditor } from './RichTextEditor';
 import { sanitizeHomeworkHtml } from '../lib/sanitize';
 import { DAYS_OF_WEEK, formatRuDate, formatTimeShort, getTodayIsoDate } from '../lib/time';
+import {
+  uploadHomeworkFile,
+  deleteHomeworkFile,
+  formatFileSize,
+  MAX_UPLOAD_BYTES,
+  type HomeworkAttachment,
+} from '../lib/driveUpload';
 
 type ScheduleItemWithNum = ScheduleItem & {
   lesson_number?: number | null;
+};
+
+type HomeworkItemWithFiles = HomeworkItem & {
+  attachments?: HomeworkAttachment[] | null;
 };
 
 interface HomeworkTabProps {
@@ -20,6 +43,16 @@ interface HomeworkTabProps {
   profiles: Profile[];
   canManage: boolean;
   onMutated: () => Promise<void>;
+}
+
+const MAX_FILES_PER_HW = 5;
+
+function normalizeAttachments(raw: unknown): HomeworkAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is HomeworkAttachment =>
+      Boolean(item && typeof item === 'object' && 'id' in item && 'url' in item),
+  );
 }
 
 /** Возвращает день недели (1 = Пн .. 7 = Вс) из YYYY-MM-DD в локальной таймзоне */
@@ -85,9 +118,13 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
   const [scheduleItemId, setScheduleItemId] = useState<string>('');
   const [dueDate, setDueDate] = useState<string>(getTodayIsoDate());
   const [htmlContent, setHtmlContent] = useState<string>('');
+  const [attachments, setAttachments] = useState<HomeworkAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [removingFileId, setRemovingFileId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const today = getTodayIsoDate();
 
   useEffect(() => {
@@ -167,7 +204,7 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
     : (daySchedule[0]?.id || '');
 
   const visibleHomework = useMemo(() => {
-    return homework
+    return (homework as HomeworkItemWithFiles[])
       .filter((hw) => (filterMode === 'upcoming' ? hw.due_date >= today : true))
       .sort((a, b) => {
         const doneA = doneIds.has(a.id) ? 1 : 0;
@@ -188,15 +225,17 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
     setDueDate(defaultDate);
     setScheduleItemId(firstLesson?.id || '');
     setHtmlContent('<p></p>');
+    setAttachments([]);
     setModalOpen(true);
   };
 
-  const openEdit = (hw: HomeworkItem) => {
+  const openEdit = (hw: HomeworkItemWithFiles) => {
     setError(null);
     setEditingId(hw.id);
     setDueDate(hw.due_date);
     setScheduleItemId(hw.schedule_item_id);
     setHtmlContent(hw.content_html);
+    setAttachments(normalizeAttachments(hw.attachments));
     setModalOpen(true);
   };
 
@@ -207,6 +246,49 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
     const nextDayLessons = sortedSchedule.filter((s) => s.day_of_week === nextDow);
     if (!nextDayLessons.some((s) => s.id === scheduleItemId)) {
       setScheduleItemId(nextDayLessons[0]?.id || '');
+    }
+  };
+
+  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (selected.length === 0) return;
+
+    if (attachments.length + selected.length > MAX_FILES_PER_HW) {
+      setError(`Можно прикрепить не более ${MAX_FILES_PER_HW} файлов к одному ДЗ.`);
+      return;
+    }
+
+    setUploading(true);
+    setError(null);
+
+    const uploaded: HomeworkAttachment[] = [];
+    try {
+      for (const file of selected) {
+        const item = await uploadHomeworkFile(file);
+        uploaded.push(item);
+      }
+      setAttachments((prev) => [...prev, ...uploaded]);
+    } catch (err) {
+      if (uploaded.length > 0) {
+        setAttachments((prev) => [...prev, ...uploaded]);
+      }
+      setError(err instanceof Error ? err.message : 'Ошибка загрузки файла');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleRemoveAttachment = async (att: HomeworkAttachment) => {
+    setRemovingFileId(att.id);
+    setError(null);
+    try {
+      await deleteHomeworkFile(att.id);
+    } catch {
+      // Даже если файл уже удалён на Google Диске, отвязываем его от ДЗ
+    } finally {
+      setAttachments((prev) => prev.filter((item) => item.id !== att.id));
+      setRemovingFileId(null);
     }
   };
 
@@ -243,6 +325,7 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
       schedule_item_id: activeScheduleItemId,
       due_date: dueDate,
       content_html: cleanHtml,
+      attachments,
       updated_by: currentProfile?.id || null,
     };
 
@@ -260,9 +343,12 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
     await onMutated();
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (hw: HomeworkItemWithFiles) => {
     if (!window.confirm('Удалить домашнее задание?')) return;
-    await supabase.from('homework').delete().eq('id', id);
+    const files = normalizeAttachments(hw.attachments);
+    await supabase.from('homework').delete().eq('id', hw.id);
+    // Параллельно отправляем в корзину прикреплённые файлы на Google Диске
+    await Promise.allSettled(files.map((f) => deleteHomeworkFile(f.id)));
     await onMutated();
   };
 
@@ -321,6 +407,7 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
             const lesson = scheduleMap.get(hw.schedule_item_id);
             const author = hw.updated_by ? profileMap.get(hw.updated_by) : null;
             const safeHtml = sanitizeHomeworkHtml(hw.content_html);
+            const hwFiles = normalizeAttachments(hw.attachments);
             const isDone = doneIds.has(hw.id);
             const hwDow = getDayOfWeekFromIso(hw.due_date);
             const hwDayShort = DAYS_OF_WEEK.find((d) => d.value === hwDow)?.short || '';
@@ -342,7 +429,7 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
                       </span>
                       {lesson && (
                         <span className="text-ink-muted font-normal">
-                          • {formatTimeShort(lesson.start_time)}
+                          · {formatTimeShort(lesson.start_time)}
                         </span>
                       )}
                     </div>
@@ -385,7 +472,7 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDelete(hw.id)}
+                          onClick={() => handleDelete(hw)}
                           className="touch-target flex items-center justify-center rounded-lg bg-bg-elevated border border-line text-accent-bright"
                           aria-label="Удалить ДЗ"
                         >
@@ -401,6 +488,52 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
                   dangerouslySetInnerHTML={{ __html: safeHtml }}
                 />
 
+                {hwFiles.length > 0 && (
+                  <div className="space-y-1.5">
+                    {hwFiles.map((att) => (
+                      <div
+                        key={att.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-bg-elevated border border-line"
+                      >
+                        <a
+                          href={att.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-2 min-w-0 flex-1 text-sm text-ink-primary hover:text-accent-bright"
+                        >
+                          <FileText size={16} className="shrink-0 text-accent-bright" />
+                          <span className="truncate font-medium">{att.name}</span>
+                          <span className="text-xs text-ink-muted shrink-0">
+                            {formatFileSize(att.size)}
+                          </span>
+                        </a>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <a
+                            href={att.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1.5 rounded-md bg-bg-surface border border-line text-ink-secondary hover:text-ink-primary"
+                            title="Открыть в Google Диске"
+                            aria-label="Открыть файл"
+                          >
+                            <ExternalLink size={15} />
+                          </a>
+                          <a
+                            href={att.download_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1.5 rounded-md bg-bg-surface border border-line text-accent-bright hover:opacity-80"
+                            title="Скачать файл"
+                            aria-label="Скачать файл"
+                          >
+                            <Download size={15} />
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {author && (
                   <div className="text-xs text-ink-muted">
                     Обновил(а): {author.full_name}
@@ -412,7 +545,7 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
         </div>
       )}
 
-      {/* Модальное окно создания / редактирования ДЗ с выбором дня и привязкой к парам этого дня */}
+      {/* Модальное окно создания / редактирования ДЗ */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div
@@ -511,6 +644,77 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
                 />
               </div>
 
+              {/* 3. Прикрепление файлов на Google Диск */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-sm text-ink-secondary">
+                    Файлы ({attachments.length}/{MAX_FILES_PER_HW})
+                  </label>
+                  <span className="text-[11px] text-ink-muted">
+                    До {formatFileSize(MAX_UPLOAD_BYTES)} · хранятся 30 дней
+                  </span>
+                </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  onChange={handleFilesSelected}
+                  className="hidden"
+                />
+
+                <button
+                  type="button"
+                  disabled={uploading || attachments.length >= MAX_FILES_PER_HW}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full touch-target px-3 py-2.5 rounded-lg bg-bg-elevated border border-dashed border-line text-sm font-medium text-ink-primary hover:border-accent-bright disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {uploading ? (
+                    <>
+                      <Loader2 size={16} className="animate-spin text-accent-bright" />
+                      <span>Загрузка на Google Диск...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Paperclip size={16} className="text-accent-bright" />
+                      <span>Прикрепить файл или фото</span>
+                    </>
+                  )}
+                </button>
+
+                {attachments.length > 0 && (
+                  <div className="space-y-1.5">
+                    {attachments.map((att) => (
+                      <div
+                        key={att.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-bg-elevated border border-line"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <FileText size={15} className="shrink-0 text-accent-bright" />
+                          <span className="text-xs text-ink-primary truncate">{att.name}</span>
+                          <span className="text-[11px] text-ink-muted shrink-0">
+                            {formatFileSize(att.size)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={removingFileId === att.id}
+                          onClick={() => handleRemoveAttachment(att)}
+                          className="p-1 rounded-md text-ink-secondary hover:text-accent-bright disabled:opacity-50"
+                          aria-label="Удалить вложение"
+                        >
+                          {removingFileId === att.id ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <X size={15} />
+                          )}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {error && (
                 <div className="p-3 rounded-lg bg-accent-muted border border-accent text-sm text-ink-primary">
                   {error}
@@ -519,10 +723,10 @@ export const HomeworkTab: React.FC<HomeworkTabProps> = ({
 
               <button
                 type="submit"
-                disabled={saving || daySchedule.length === 0 || !activeScheduleItemId}
+                disabled={saving || uploading || daySchedule.length === 0 || !activeScheduleItemId}
                 className="w-full touch-target py-3 rounded-lg bg-accent hover:bg-accent-bright text-white font-semibold disabled:opacity-50"
               >
-                {saving ? 'Сохранение...' : 'Сохранить ДЗ'}
+                {saving ? 'Сохранение...' : uploading ? 'Дождитесь загрузки файла...' : 'Сохранить ДЗ'}
               </button>
             </form>
           </div>
