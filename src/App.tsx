@@ -276,6 +276,7 @@ export const App: React.FC = () => {
             <HomeworkTab
               supabase={supabase}
               groupId={activeGroup.id}
+              accountId={account.id}
               currentProfile={null}
               schedule={activeSchedule}
               homework={homework}
