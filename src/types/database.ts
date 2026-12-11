@@ -48,12 +48,23 @@ export interface ScheduleItem {
   teacher_name?: string | null;
 }
 
+export interface HomeworkAttachment {
+  id: string;
+  name: string;
+  size: number;
+  mime_type: string;
+  url: string;
+  download_url: string;
+  uploaded_at: string;
+}
+
 export interface HomeworkItem {
   id: string;
   group_id: string;
   schedule_item_id: string;
   due_date: string;
   content_html: string;
+  attachments?: HomeworkAttachment[] | null;
   updated_by: string | null;
   updated_at: string;
 }
