@@ -6,8 +6,12 @@ import {
   Lightbulb,
   LogOut,
   MessageCircle,
+  MonitorSmartphone,
+  Palette,
+  Shield,
   UserCheck,
   Users,
+  Wrench,
 } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccountRecord, GroupRecord, Profile, UserRole } from '../types/database';
@@ -24,6 +28,15 @@ const SUPPORT_TG_USERNAME = 'Herzd';
 function buildTelegramSupportUrl(text: string): string {
   return `https://t.me/${SUPPORT_TG_USERNAME}?text=${encodeURIComponent(text)}`;
 }
+
+type SettingsSection =
+  | 'profile'
+  | 'appearance'
+  | 'support'
+  | 'headman'
+  | 'accounts'
+  | 'devices'
+  | 'maintenance';
 
 interface SettingsTabProps {
   supabase: SupabaseClient;
@@ -65,6 +78,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const isAdmin = isAdminAccount(account);
   const isHeadman = account.role === 'headman';
 
+  const [section, setSection] = useState<SettingsSection>('profile');
+
   const [members, setMembers] = useState<GroupMemberPerm[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -90,8 +105,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }, [supabase, isHeadman, activeGroup]);
 
   useEffect(() => {
-    void loadGroupMembers();
-  }, [loadGroupMembers]);
+    if (section === 'headman') {
+      void loadGroupMembers();
+    }
+  }, [section, loadGroupMembers]);
 
   const handleToggleHwPermission = async (member: GroupMemberPerm) => {
     setBusyId(member.id);
@@ -120,124 +137,213 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   };
 
   const groupLabel = activeGroup?.name || account.group_name || 'не указана';
- const bugUrl = buildTelegramSupportUrl(
+  const bugUrl = buildTelegramSupportUrl(
     `Привет! Нашёл(ла) ошибку в сервисе (группа: ${groupLabel}, логин: ${account.login}): `,
   );
   const ideaUrl = buildTelegramSupportUrl(
     `Привет! Есть предложение по улучшению сервиса (группа: ${groupLabel}): `,
   );
 
+  const baseTabs: {
+    id: SettingsSection;
+    label: string;
+    icon: React.ComponentType<{ size?: string | number; className?: string }>;
+  }[] = [
+    { id: 'profile', label: 'Профиль', icon: UserCheck },
+    { id: 'appearance', label: 'Оформление', icon: Palette },
+    { id: 'support', label: 'Поддержка', icon: MessageCircle },
+    ...(isHeadman && activeGroup
+      ? [{ id: 'headman' as SettingsSection, label: 'Права ДЗ', icon: BookOpen }]
+      : []),
+  ];
+
+  const adminTabs: {
+    id: SettingsSection;
+    label: string;
+    icon: React.ComponentType<{ size?: string | number; className?: string }>;
+    alertDot?: boolean;
+  }[] = [
+    { id: 'accounts', label: 'Учётки', icon: Users },
+    { id: 'devices', label: 'Устройства', icon: MonitorSmartphone },
+    { id: 'maintenance', label: 'Техработы', icon: Wrench, alertDot: maintenance.enabled },
+  ];
+
+  const tabBtnClass = (active: boolean) =>
+    `touch-target px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 relative ${
+      active
+        ? 'bg-accent text-white border-accent-bright'
+        : 'bg-bg-elevated text-ink-secondary border-line hover:text-ink-primary'
+    }`;
+
   return (
-    <div className="space-y-5">
-      {/* 1. Кастомизация интерфейса (темы, манга/мемные обои, анимации) */}
-      <AppearancePanel settings={uiSettings} onChange={onUiSettingsChange} />
-
-      {/* 2. Текущая учётная запись */}
-      <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <UserCheck size={18} className="text-accent-bright" />
-            <h2 className="text-base font-bold text-ink-primary">Учётная запись</h2>
-          </div>
-          <button
-            type="button"
-            onClick={onLogout}
-            className="touch-target px-3 py-1.5 rounded-lg bg-bg-elevated border border-line text-xs font-semibold text-accent-bright flex items-center gap-1.5"
-          >
-            <LogOut size={14} />
-            <span>Выйти</span>
-          </button>
-        </div>
-
-        <div className="text-sm text-ink-secondary space-y-1">
-          <div>
-            ФИО: <span className="text-ink-primary font-semibold">{account.full_name}</span>
-          </div>
-          <div>
-            Логин: <span className="text-ink-primary font-mono">{account.login}</span>
-          </div>
-          <div>
-            Роль:{' '}
-            <span className="text-ink-primary font-semibold">{ROLE_LABELS[account.role]}</span>
-          </div>
-          <div>
-            Группа:{' '}
-            <span className="text-ink-primary font-semibold">
-              {isAdmin ? 'Все группы (Администратор)' : activeGroup?.name || 'Не назначена'}
-            </span>
-          </div>
-        </div>
-
-        {isAdmin && groups.length > 0 && (
-          <div className="pt-2 border-t border-line space-y-1.5">
-            <label className="text-xs font-semibold text-ink-secondary flex items-center gap-1.5">
-              <Users size={14} className="text-accent-bright" />
-              <span>Активная учебная группа (переключение для Админа)</span>
-            </label>
-            <select
-              value={activeGroup?.id ?? ''}
-              onChange={(e) => {
-                const found = groups.find((g) => g.id === e.target.value);
-                if (found) onSelectGroup(found);
-              }}
-              className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+    <div className="space-y-4">
+      {/* Навигация по подпунктам настроек */}
+      <nav
+        aria-label="Разделы настроек"
+        className="p-3 rounded-xl bg-bg-surface border border-line space-y-2.5"
+      >
+        <div
+          className={`grid gap-1.5 ${
+            baseTabs.length === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+          }`}
+        >
+          {baseTabs.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSection(id)}
+              className={tabBtnClass(section === id)}
             >
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
+              <Icon size={15} className="shrink-0" />
+              <span className="truncate">{label}</span>
+            </button>
+          ))}
+        </div>
+
+        {isAdmin && (
+          <div className="pt-2 border-t border-line space-y-1.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-ink-muted px-0.5">
+              <Shield size={12} className="text-accent-bright" />
+              <span>Админ-панель</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {adminTabs.map(({ id, label, icon: Icon, alertDot }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSection(id)}
+                  className={tabBtnClass(section === id)}
+                >
+                  <Icon size={15} className="shrink-0" />
+                  <span className="truncate">{label}</span>
+                  {alertDot && (
+                    <span
+                      className="w-2 h-2 rounded-full bg-amber-400 shrink-0"
+                      title="Техработы активны"
+                    />
+                  )}
+                </button>
               ))}
-            </select>
+            </div>
           </div>
         )}
-      </section>
+      </nav>
 
-      {/* 3. Техподдержка и предложения */}
-      <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <MessageCircle size={18} className="text-accent-bright shrink-0" />
-            <h2 className="text-base font-bold text-ink-primary">Техподдержка</h2>
+      {/* Раздел 1: Профиль и смена активной группы */}
+      {section === 'profile' && (
+        <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <UserCheck size={18} className="text-accent-bright" />
+              <h2 className="text-base font-bold text-ink-primary">Учётная запись</h2>
+            </div>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="touch-target px-3 py-1.5 rounded-lg bg-bg-elevated border border-line text-xs font-semibold text-accent-bright flex items-center gap-1.5"
+            >
+              <LogOut size={14} />
+              <span>Выйти</span>
+            </button>
           </div>
-          <a
-            href={`https://t.me/${SUPPORT_TG_USERNAME}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs font-mono font-semibold text-accent-bright hover:underline"
-          >
-            @{SUPPORT_TG_USERNAME}
-          </a>
-        </div>
 
-        <p className="text-xs text-ink-secondary leading-relaxed">
-          Нашли баг, не сходится расписание или есть идея, как сделать сервис удобнее? Напишите в
-          Telegram — поможем и доработаем.
-        </p>
+          <div className="text-sm text-ink-secondary space-y-1">
+            <div>
+              ФИО: <span className="text-ink-primary font-semibold">{account.full_name}</span>
+            </div>
+            <div>
+              Логин: <span className="text-ink-primary font-mono">{account.login}</span>
+            </div>
+            <div>
+              Роль:{' '}
+              <span className="text-ink-primary font-semibold">{ROLE_LABELS[account.role]}</span>
+            </div>
+            <div>
+              Группа:{' '}
+              <span className="text-ink-primary font-semibold">
+                {isAdmin ? 'Все группы (Администратор)' : activeGroup?.name || 'Не назначена'}
+              </span>
+            </div>
+          </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <a
-            href={bugUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="touch-target px-3 py-2.5 rounded-lg bg-bg-elevated border border-line hover:border-accent-bright text-xs font-semibold text-ink-primary flex items-center justify-center gap-2"
-          >
-            <Bug size={15} className="text-accent-bright shrink-0" />
-            <span>Сообщить об ошибке</span>
-          </a>
-          <a
-            href={ideaUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="touch-target px-3 py-2.5 rounded-lg bg-bg-elevated border border-line hover:border-accent-bright text-xs font-semibold text-ink-primary flex items-center justify-center gap-2"
-          >
-            <Lightbulb size={15} className="text-accent-bright shrink-0" />
-            <span>Предложить идею</span>
-          </a>
-        </div>
-      </section>
+          {isAdmin && groups.length > 0 && (
+            <div className="pt-2 border-t border-line space-y-1.5">
+              <label className="text-xs font-semibold text-ink-secondary flex items-center gap-1.5">
+                <Users size={14} className="text-accent-bright" />
+                <span>Активная учебная группа (переключение для Админа)</span>
+              </label>
+              <select
+                value={activeGroup?.id ?? ''}
+                onChange={(e) => {
+                  const found = groups.find((g) => g.id === e.target.value);
+                  if (found) onSelectGroup(found);
+                }}
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg-elevated border border-line text-ink-primary"
+              >
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </section>
+      )}
 
-      {/* 4. Панель Старосты: выдача прав на ведение ДЗ внутри своей группы */}
-      {isHeadman && activeGroup && (
+      {/* Раздел 2: Оформление */}
+      {section === 'appearance' && (
+        <AppearancePanel settings={uiSettings} onChange={onUiSettingsChange} />
+      )}
+
+      {/* Раздел 3: Техподдержка */}
+      {section === 'support' && (
+        <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MessageCircle size={18} className="text-accent-bright shrink-0" />
+              <h2 className="text-base font-bold text-ink-primary">Техподдержка</h2>
+            </div>
+            <a
+              href={`https://t.me/${SUPPORT_TG_USERNAME}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-mono font-semibold text-accent-bright hover:underline"
+            >
+              @{SUPPORT_TG_USERNAME}
+            </a>
+          </div>
+
+          <p className="text-xs text-ink-secondary leading-relaxed">
+            Нашли баг, не сходится расписание или есть идея, как сделать сервис удобнее? Напишите в
+            Telegram — поможем и доработаем.
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <a
+              href={bugUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="touch-target px-3 py-2.5 rounded-lg bg-bg-elevated border border-line hover:border-accent-bright text-xs font-semibold text-ink-primary flex items-center justify-center gap-2"
+            >
+              <Bug size={15} className="text-accent-bright shrink-0" />
+              <span>Сообщить об ошибке</span>
+            </a>
+            <a
+              href={ideaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="touch-target px-3 py-2.5 rounded-lg bg-bg-elevated border border-line hover:border-accent-bright text-xs font-semibold text-ink-primary flex items-center justify-center gap-2"
+            >
+              <Lightbulb size={15} className="text-accent-bright shrink-0" />
+              <span>Предложить идею</span>
+            </a>
+          </div>
+        </section>
+      )}
+
+      {/* Раздел 4: Панель Старосты */}
+      {section === 'headman' && isHeadman && activeGroup && (
         <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
           <div className="flex items-center gap-2">
             <BookOpen size={18} className="text-accent-bright shrink-0" />
@@ -263,7 +369,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               В группе пока нет активных учётных записей студентов.
             </div>
           ) : (
-            <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
               {members.map((m) => {
                 const busy = busyId === m.id;
                 return (
@@ -302,24 +408,26 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </section>
       )}
 
-      {/* 5. Закрытый модуль администрирования (только для Администратора) */}
-      {isAdmin && (
-        <>
-          <AdminMaintenancePanel
-            supabase={supabase}
-            status={maintenance}
-            onUpdated={onMaintenanceChange}
-          />
-          <AdminAccountsPanel
-            supabase={supabase}
-            currentAccount={account}
-            groups={groups}
-            activeGroup={activeGroup}
-            profiles={profiles}
-            onMutated={onMutated}
-          />
-          <AdminDevicesPanel supabase={supabase} />
-        </>
+      {/* Админ-разделы (каждый на отдельной вкладке) */}
+      {isAdmin && section === 'accounts' && (
+        <AdminAccountsPanel
+          supabase={supabase}
+          currentAccount={account}
+          groups={groups}
+          activeGroup={activeGroup}
+          profiles={profiles}
+          onMutated={onMutated}
+        />
+      )}
+
+      {isAdmin && section === 'devices' && <AdminDevicesPanel supabase={supabase} />}
+
+      {isAdmin && section === 'maintenance' && (
+        <AdminMaintenancePanel
+          supabase={supabase}
+          status={maintenance}
+          onUpdated={onMaintenanceChange}
+        />
       )}
     </div>
   );
