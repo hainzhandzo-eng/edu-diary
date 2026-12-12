@@ -120,11 +120,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   };
 
   const groupLabel = activeGroup?.name || account.group_name || 'не указана';
-  const bugUrl = buildTelegramSupportUrl(
-    `Привет! Нашёл(ла) ошибку в дневнике (группа: ${groupLabel}, логин: ${account.login}): `,
+ const bugUrl = buildTelegramSupportUrl(
+    `Привет! Нашёл(ла) ошибку в сервисе (группа: ${groupLabel}, логин: ${account.login}): `,
   );
   const ideaUrl = buildTelegramSupportUrl(
-    `Привет! Есть предложение по улучшению дневника (группа: ${groupLabel}): `,
+    `Привет! Есть предложение по улучшению сервиса (группа: ${groupLabel}): `,
   );
 
   return (
