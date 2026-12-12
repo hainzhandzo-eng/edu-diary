@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Wrench, PowerOff, ArrowLeft } from 'lucide-react';
 import {
   createScopedSupabase,
   loadAdminActiveGroupId,
@@ -28,6 +29,10 @@ import { ScheduleTab } from './components/ScheduleTab';
 import { HomeworkTab } from './components/HomeworkTab';
 import { AttendanceTab } from './components/AttendanceTab';
 import { SettingsTab } from './components/SettingsTab';
+import {
+  MaintenanceScreen,
+  type MaintenanceStatus,
+} from './components/MaintenanceScreen';
 import type {
   AppTab,
   AttendanceRecord,
@@ -43,6 +48,27 @@ type ScheduleItemWithMeta = ScheduleItem & {
   lesson_number?: number | null;
 };
 
+const EMPTY_MAINTENANCE: MaintenanceStatus = {
+  enabled: false,
+  starts_at: null,
+  ends_at: null,
+  message: '',
+};
+
+function formatShortRuDateTime(iso: string | null): string {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleString('ru-RU', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+}
+
 export const App: React.FC = () => {
   const [authSession, setAuthSession] = useState<AuthSession | null>(() => loadAuthSession());
   const [groups, setGroups] = useState<GroupRecord[]>([]);
@@ -56,7 +82,18 @@ export const App: React.FC = () => {
   const [homework, setHomework] = useState<HomeworkItem[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
 
+  const [maintenance, setMaintenance] = useState<MaintenanceStatus>(EMPTY_MAINTENANCE);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [showAdminLoginOverlay, setShowAdminLoginOverlay] = useState(false);
+  const [maintenanceNotice, setMaintenanceNotice] = useState<string | null>(null);
+  const [disablingMaintenance, setDisablingMaintenance] = useState(false);
+
   useEffect(() => subscribeUiSettings(setUiSettings), []);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const handleUiSettingsChange = useCallback((next: UiSettings) => {
     setUiSettings(next);
@@ -70,6 +107,72 @@ export const App: React.FC = () => {
 
   const account = authSession?.account ?? null;
   const isAdmin = isAdminAccount(account);
+
+  // Загрузка статуса технических работ
+  const fetchMaintenance = useCallback(async () => {
+    const { data, error } = await supabase.rpc('get_maintenance_status');
+    if (!error && data && typeof data === 'object') {
+      setMaintenance({
+        enabled: Boolean(data.enabled),
+        starts_at: data.starts_at ?? null,
+        ends_at: data.ends_at ?? null,
+        message: typeof data.message === 'string' ? data.message : '',
+        updated_at: data.updated_at ?? null,
+      });
+    }
+  }, [supabase]);
+
+  useEffect(() => {
+    fetchMaintenance();
+  }, [fetchMaintenance]);
+
+  // Мгновенное переключение режима техработ в реальном времени у всех пользователей
+  useEffect(() => {
+    const channel = supabase
+      .channel('app_settings_maintenance')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'app_settings', filter: 'id=eq.global' },
+        () => {
+          fetchMaintenance();
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, fetchMaintenance]);
+
+  const startMs = maintenance.starts_at ? new Date(maintenance.starts_at).getTime() : null;
+  const endMs = maintenance.ends_at ? new Date(maintenance.ends_at).getTime() : null;
+
+  const isMaintenanceActive =
+    maintenance.enabled &&
+    (startMs === null || nowTick >= startMs) &&
+    (endMs === null || nowTick < endMs);
+
+  const isMaintenanceScheduled =
+    maintenance.enabled && startMs !== null && nowTick < startMs;
+
+  const handleDisableMaintenanceQuick = async () => {
+    setDisablingMaintenance(true);
+    try {
+      const { data } = await supabase.rpc('admin_set_maintenance', {
+        p_enabled: false,
+        p_starts_at: null,
+        p_ends_at: null,
+        p_message: null,
+      });
+      if (data?.ok && data.status) {
+        setMaintenance(data.status as MaintenanceStatus);
+      } else {
+        await fetchMaintenance();
+      }
+    } finally {
+      setDisablingMaintenance(false);
+    }
+  };
 
   // Проверка и обновление сессии/прав с сервера
   useEffect(() => {
@@ -193,6 +296,15 @@ export const App: React.FC = () => {
   }, [fetchAllGroupData, notifyGroupChanged]);
 
   const handleLoginSuccess = (session: AuthSession) => {
+    if (isMaintenanceActive && !isAdminAccount(session.account)) {
+      setShowAdminLoginOverlay(false);
+      setMaintenanceNotice(
+        'Во время технических работ вход разрешён только администраторам. Пожалуйста, зайдите позже.',
+      );
+      return;
+    }
+    setMaintenanceNotice(null);
+    setShowAdminLoginOverlay(false);
     saveAuthSession(session);
     setAuthSession(session);
     setActiveTab('schedule');
@@ -219,6 +331,43 @@ export const App: React.FC = () => {
   };
 
   const hasBackdrop = uiSettings.wallpaper !== 'none' || uiSettings.effect !== 'none';
+
+  // Блокировка сайта во время активных техработ для всех, кроме администраторов
+  if (isMaintenanceActive && !isAdmin) {
+    if (showAdminLoginOverlay) {
+      return (
+        <>
+          <AppBackdrop settings={uiSettings} />
+          <div className="relative z-10 min-h-[100dvh] bg-bg-primary">
+            <div className="max-w-md mx-auto px-4 pt-4">
+              <button
+                type="button"
+                onClick={() => setShowAdminLoginOverlay(false)}
+                className="touch-target px-3 py-2 rounded-lg bg-bg-surface border border-line text-xs font-semibold text-ink-secondary hover:text-ink-primary flex items-center gap-1.5"
+              >
+                <ArrowLeft size={15} />
+                <span>Назад к экрану техработ</span>
+              </button>
+            </div>
+            <GroupLoginScreen onSuccess={handleLoginSuccess} />
+          </div>
+        </>
+      );
+    }
+
+    return (
+      <MaintenanceScreen
+        status={maintenance}
+        onRefresh={fetchMaintenance}
+        onAdminLoginClick={() => {
+          setMaintenanceNotice(null);
+          setShowAdminLoginOverlay(true);
+        }}
+        showAdminLoginButton={true}
+        nonAdminNotice={maintenanceNotice}
+      />
+    );
+  }
 
   if (!authSession || !account) {
     return (
@@ -258,6 +407,43 @@ export const App: React.FC = () => {
           </div>
         </header>
 
+        {/* Плашка для админа при включённых техработах */}
+        {isAdmin && maintenance.enabled && (
+          <div className="bg-accent-muted border-b border-accent px-4 py-2.5">
+            <div className="max-w-2xl mx-auto flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-ink-primary">
+                <Wrench size={15} className="text-accent-bright shrink-0" />
+                <span>
+                  {isMaintenanceActive
+                    ? 'Техработы активны (доступ только админам)'
+                    : 'Запланированы техработы'}
+                  {maintenance.ends_at ? ` до ${formatShortRuDateTime(maintenance.ends_at)}` : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={disablingMaintenance}
+                onClick={handleDisableMaintenanceQuick}
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <PowerOff size={13} />
+                <span>{disablingMaintenance ? 'Отключение...' : 'Отключить техработы'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Предупреждение для пользователей, если техработы запланированы на будущее */}
+        {!isAdmin && isMaintenanceScheduled && (
+          <div className="bg-bg-elevated border-b border-line px-4 py-2 text-center text-xs text-ink-secondary">
+            ⚠️ Запланированы технические работы:{' '}
+            <span className="text-ink-primary font-semibold">
+              с {formatShortRuDateTime(maintenance.starts_at)}
+              {maintenance.ends_at ? ` по ${formatShortRuDateTime(maintenance.ends_at)}` : ''}
+            </span>
+          </div>
+        )}
+
         <main
           className="flex-1 w-full max-w-2xl mx-auto px-4 pt-4"
           style={{ paddingBottom: 'calc(var(--safe-bottom) + 84px)' }}
@@ -286,7 +472,7 @@ export const App: React.FC = () => {
             />
           )}
 
-        {activeTab === 'attendance' && activeGroup && (
+          {activeTab === 'attendance' && activeGroup && (
             <AttendanceTab
               supabase={supabase}
               groupId={activeGroup.id}
@@ -310,6 +496,8 @@ export const App: React.FC = () => {
               profiles={profiles}
               uiSettings={uiSettings}
               onUiSettingsChange={handleUiSettingsChange}
+              maintenance={maintenance}
+              onMaintenanceChange={setMaintenance}
               onLogout={handleLogout}
               onMutated={handleMutated}
             />
