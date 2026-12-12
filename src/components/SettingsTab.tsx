@@ -210,7 +210,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
 
         <p className="text-xs text-ink-secondary leading-relaxed">
-          Нашли баг, не сходится расписание или есть идея, как сделать дневник удобнее? Напишите в
+          Нашли баг, не сходится расписание или есть идея, как сделать сервис удобнее? Напишите в
           Telegram — поможем и доработаем.
         </p>
 
