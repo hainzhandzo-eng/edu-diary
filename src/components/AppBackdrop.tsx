@@ -18,22 +18,42 @@ interface Particle {
   alpha: number;
   rot: number;
   vrot: number;
+  phase?: number;
   label?: string;
 }
 
 const DVD_COLORS = ['#EF233C', '#38BDF8', '#A855F7', '#22C55E', '#FACC15', '#FB923C'];
 const MEME_GLYPHS = ['ДЗ', '2', '?', 'Zzz', '404', 'π', '0/10', 'SOS', '∞'];
 
-/**
- * Изолированный фоновый слой с обоями и ультра-оптимизированными эффектами:
- * - Лимит 30 FPS (экономия батареи на телефонах)
- * - Лимит DPR <= 1.25
- * - Автопауза при сворачивании вкладки / Telegram (visibilitychange)
- * - Автоотключение при системной настройке prefers-reduced-motion
- */
+const CSS_WALLPAPER_CLASSES: Record<string, string> = {
+  halftone: 'bg-manga-halftone',
+  'grid-cyber': 'bg-wp-grid-cyber',
+  'mesh-aurora': 'bg-wp-mesh-aurora',
+  'dots-minimal': 'bg-wp-dots-minimal',
+  'stripes-diagonal': 'bg-wp-stripes-diagonal',
+};
+
+function isLowPowerDevice(): boolean {
+  try {
+    const nav = navigator as unknown as {
+      hardwareConcurrency?: number;
+      deviceMemory?: number;
+      connection?: { saveData?: boolean };
+    };
+    if (nav.connection?.saveData) return true;
+    if (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 3) return true;
+    if (typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 4) return true;
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const preset = getActivePreset(settings);
+
+  const cssWallpaperClass = CSS_WALLPAPER_CLASSES[settings.wallpaper] ?? null;
 
   const wallpaperUrl =
     settings.wallpaper === 'custom'
@@ -41,14 +61,16 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
       : WALLPAPER_OPTIONS.find((w) => w.id === settings.wallpaper)?.fullUrl ?? null;
 
   const blurPx =
-    settings.wallpaperBlur === 'low'
-      ? '3px'
-      : settings.wallpaperBlur === 'medium'
-        ? '6px'
-        : '0px';
+    settings.ecoMode || settings.wallpaperBlur === 'none'
+      ? '0px'
+      : settings.wallpaperBlur === 'low'
+        ? '3px'
+        : '6px';
+
+  const activeEffect = settings.ecoMode ? 'none' : settings.effect;
 
   useEffect(() => {
-    if (settings.effect === 'none') return;
+    if (activeEffect === 'none') return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
     const canvas = canvasRef.current;
@@ -56,17 +78,21 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
     const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
 
+    const lowPower = isLowPowerDevice();
+    const densityMult =
+      (settings.effectDensity === 'low' ? 0.6 : settings.effectDensity === 'high' ? 1.35 : 1) *
+      (lowPower ? 0.65 : 1);
+
     let rafId = 0;
     let width = 0;
     let height = 0;
     let paused = document.hidden;
     let lastFrame = 0;
-    const FRAME_INTERVAL = 1000 / 30; // 30 FPS cap
+    const FRAME_INTERVAL = 1000 / (lowPower ? 24 : 30);
 
     const accent = settings.customAccent || preset.accentBright;
     const isLight = preset.isLight;
 
-    // DVD state
     const dvd = {
       x: 40,
       y: 80,
@@ -77,18 +103,28 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
       colorIdx: 0,
     };
 
-    const count =
-      settings.effect === 'rain'
+    const baseCount =
+      activeEffect === 'rain'
         ? 28
-        : settings.effect === 'embers'
-          ? 22
-          : settings.effect === 'meme-matrix'
-            ? 20
-            : 18;
+        : activeEffect === 'stars'
+          ? 42
+          : activeEffect === 'snow'
+            ? 30
+            : activeEffect === 'neural'
+              ? 24
+              : activeEffect === 'fireflies'
+                ? 22
+                : activeEffect === 'embers'
+                  ? 22
+                  : activeEffect === 'meme-matrix'
+                    ? 20
+                    : 18;
+
+    const count = Math.max(8, Math.round(baseCount * densityMult));
     const particles: Particle[] = [];
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+      const dpr = Math.min(window.devicePixelRatio || 1, lowPower ? 1 : 1.25);
       width = window.innerWidth;
       height = window.innerHeight;
       canvas.width = Math.floor(width * dpr);
@@ -99,7 +135,7 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
     };
 
     const spawn = (randomY: boolean): Particle => {
-      if (settings.effect === 'rain') {
+      if (activeEffect === 'rain') {
         return {
           x: Math.random() * (width + 120),
           y: randomY ? Math.random() * height : -30 - Math.random() * 60,
@@ -111,7 +147,58 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
           vrot: 0,
         };
       }
-      if (settings.effect === 'embers') {
+      if (activeEffect === 'stars') {
+        return {
+          x: Math.random() * width,
+          y: Math.random() * height,
+          vx: 0,
+          vy: 0,
+          size: 0.9 + Math.random() * 1.8,
+          alpha: 0.2 + Math.random() * 0.55,
+          rot: 0,
+          vrot: 0,
+          phase: Math.random() * Math.PI * 2,
+        };
+      }
+      if (activeEffect === 'snow') {
+        return {
+          x: Math.random() * width,
+          y: randomY ? Math.random() * height : -10 - Math.random() * 40,
+          vx: (Math.random() - 0.5) * 0.5,
+          vy: 0.65 + Math.random() * 1.1,
+          size: 1.5 + Math.random() * 2.6,
+          alpha: 0.25 + Math.random() * 0.45,
+          rot: 0,
+          vrot: 0,
+          phase: Math.random() * Math.PI * 2,
+        };
+      }
+      if (activeEffect === 'neural') {
+        return {
+          x: Math.random() * width,
+          y: Math.random() * height,
+          vx: (Math.random() - 0.5) * 0.65,
+          vy: (Math.random() - 0.5) * 0.65,
+          size: 1.8 + Math.random() * 1.5,
+          alpha: 0.55,
+          rot: 0,
+          vrot: 0,
+        };
+      }
+      if (activeEffect === 'fireflies') {
+        return {
+          x: Math.random() * width,
+          y: Math.random() * height,
+          vx: (Math.random() - 0.5) * 0.45,
+          vy: (Math.random() - 0.5) * 0.45,
+          size: 2 + Math.random() * 2.5,
+          alpha: 0.4,
+          rot: 0,
+          vrot: 0,
+          phase: Math.random() * Math.PI * 2,
+        };
+      }
+      if (activeEffect === 'embers') {
         return {
           x: Math.random() * width,
           y: randomY ? Math.random() * height : height + 10 + Math.random() * 40,
@@ -123,7 +210,7 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
           vrot: 0,
         };
       }
-      if (settings.effect === 'meme-matrix') {
+      if (activeEffect === 'meme-matrix') {
         return {
           x: Math.random() * Math.max(200, width - 30) + 12,
           y: randomY ? Math.random() * height : -20 - Math.random() * 60,
@@ -136,7 +223,6 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
           label: MEME_GLYPHS[Math.floor(Math.random() * MEME_GLYPHS.length)],
         };
       }
-      // sakura / ink petals
       return {
         x: Math.random() * width,
         y: randomY ? Math.random() * height : -15 - Math.random() * 40,
@@ -150,7 +236,7 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
     };
 
     resize();
-    if (settings.effect !== 'dvd') {
+    if (activeEffect !== 'dvd') {
       for (let i = 0; i < count; i++) {
         particles.push(spawn(true));
       }
@@ -164,7 +250,7 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
 
       ctx.clearRect(0, 0, width, height);
 
-      if (settings.effect === 'dvd') {
+      if (activeEffect === 'dvd') {
         dvd.x += dvd.vx;
         dvd.y += dvd.vy;
         let bounced = false;
@@ -186,9 +272,7 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
           dvd.vy = -Math.abs(dvd.vy);
           bounced = true;
         }
-        if (bounced) {
-          dvd.colorIdx = (dvd.colorIdx + 1) % DVD_COLORS.length;
-        }
+        if (bounced) dvd.colorIdx = (dvd.colorIdx + 1) % DVD_COLORS.length;
         const col = DVD_COLORS[dvd.colorIdx];
         ctx.globalAlpha = 0.55;
         ctx.strokeStyle = col;
@@ -203,7 +287,101 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
         return;
       }
 
-      if (settings.effect === 'meme-matrix') {
+      if (activeEffect === 'stars') {
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          const twinkle = 0.45 + 0.55 * Math.sin(now * 0.002 + (p.phase || 0));
+          ctx.globalAlpha = p.alpha * twinkle;
+          ctx.fillStyle = i % 5 === 0 ? accent : isLight ? '#334155' : '#F8FAFC';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        return;
+      }
+
+      if (activeEffect === 'snow') {
+        ctx.fillStyle = isLight ? '#64748B' : '#F1F5F9';
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          p.x += p.vx + Math.sin(now * 0.001 + (p.phase || 0)) * 0.35;
+          p.y += p.vy;
+          if (p.y > height + 10) {
+            particles[i] = spawn(false);
+            continue;
+          }
+          ctx.globalAlpha = p.alpha;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        return;
+      }
+
+      if (activeEffect === 'neural') {
+        const linkDist = width < 640 ? 95 : 130;
+        const linkDistSq = linkDist * linkDist;
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          p.x += p.vx;
+          p.y += p.vy;
+          if (p.x < 0 || p.x > width) p.vx *= -1;
+          if (p.y < 0 || p.y > height) p.vy *= -1;
+        }
+        ctx.lineWidth = 1;
+        for (let i = 0; i < particles.length; i++) {
+          const a = particles[i];
+          for (let j = i + 1; j < particles.length; j++) {
+            const b = particles[j];
+            const dx = a.x - b.x;
+            const dy = a.y - b.y;
+            const dSq = dx * dx + dy * dy;
+            if (dSq < linkDistSq) {
+              ctx.globalAlpha = (1 - Math.sqrt(dSq) / linkDist) * 0.28;
+              ctx.strokeStyle = accent;
+              ctx.beginPath();
+              ctx.moveTo(a.x, a.y);
+              ctx.lineTo(b.x, b.y);
+              ctx.stroke();
+            }
+          }
+        }
+        ctx.fillStyle = accent;
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          ctx.globalAlpha = 0.55;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        return;
+      }
+
+      if (activeEffect === 'fireflies') {
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          p.x += p.vx + Math.sin(now * 0.0008 + (p.phase || 0)) * 0.35;
+          p.y += p.vy + Math.cos(now * 0.0007 + (p.phase || 0)) * 0.35;
+          if (p.x < -10) p.x = width + 10;
+          if (p.x > width + 10) p.x = -10;
+          if (p.y < -10) p.y = height + 10;
+          if (p.y > height + 10) p.y = -10;
+
+          const glow = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(now * 0.0025 + (p.phase || 0)));
+          ctx.globalAlpha = glow * 0.65;
+          ctx.fillStyle = i % 2 === 0 ? accent : '#FDE047';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        return;
+      }
+
+      if (activeEffect === 'meme-matrix') {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
         for (let i = 0; i < particles.length; i++) {
@@ -222,7 +400,7 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
         return;
       }
 
-      if (settings.effect === 'rain') {
+      if (activeEffect === 'rain') {
         ctx.lineWidth = 1.1;
         for (let i = 0; i < particles.length; i++) {
           const p = particles[i];
@@ -239,7 +417,7 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
           ctx.lineTo(p.x + p.vx * 1.8, p.y + p.size);
           ctx.stroke();
         }
-      } else if (settings.effect === 'embers') {
+      } else if (activeEffect === 'embers') {
         ctx.fillStyle = accent;
         for (let i = 0; i < particles.length; i++) {
           const p = particles[i];
@@ -283,15 +461,17 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
     };
 
     window.addEventListener('resize', resize, { passive: true });
+    window.addEventListener('orientationchange', resize, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
     rafId = requestAnimationFrame(tick);
 
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      window.removeEventListener('orientationchange', resize);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [settings.effect, settings.customAccent, preset.accentBright, preset.isLight]);
+  }, [activeEffect, settings.effectDensity, settings.customAccent, preset.accentBright, preset.isLight]);
 
   const dimOpacity = settings.wallpaperDim / 100;
 
@@ -301,10 +481,7 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
       className="fixed inset-0 pointer-events-none overflow-hidden"
       style={{ zIndex: 0, contain: 'strict' }}
     >
-      {/* Статичный или живой слой обоев */}
-      {settings.wallpaper === 'halftone' && (
-        <div className="absolute inset-0 bg-manga-halftone" />
-      )}
+      {cssWallpaperClass && <div className={`absolute inset-0 ${cssWallpaperClass}`} />}
 
       {wallpaperUrl && (
         <>
@@ -314,14 +491,15 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
             decoding="async"
             loading="eager"
             className={`w-full h-full object-cover object-center select-none ${
-              settings.liveWallpaper ? 'live-wallpaper-anim' : ''
+              settings.liveWallpaper && !settings.ecoMode ? 'live-wallpaper-anim' : ''
             }`}
             style={{
-              transform: !settings.liveWallpaper
-                ? blurPx !== '0px'
-                  ? 'scale(1.04) translateZ(0)'
-                  : 'translateZ(0)'
-                : undefined,
+              transform:
+                !settings.liveWallpaper || settings.ecoMode
+                  ? blurPx !== '0px'
+                    ? 'scale(1.04) translateZ(0)'
+                    : 'translateZ(0)'
+                  : undefined,
               filter: blurPx !== '0px' ? `blur(${blurPx})` : undefined,
             }}
           />
@@ -335,8 +513,7 @@ export const AppBackdrop: React.FC<AppBackdropProps> = ({ settings }) => {
         </>
       )}
 
-      {/* Ультра-лёгкий Canvas-слой эффектов */}
-      {settings.effect !== 'none' && (
+      {activeEffect !== 'none' && (
         <canvas
           ref={canvasRef}
           className="absolute inset-0 w-full h-full"
