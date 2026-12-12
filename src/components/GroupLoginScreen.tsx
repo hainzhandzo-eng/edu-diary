@@ -312,6 +312,18 @@ export const GroupLoginScreen: React.FC<GroupLoginScreenProps> = ({ onSuccess })
             {loading ? 'Проверка...' : 'Войти'}
           </button>
         </form>
+
+        <div className="pt-2 border-t border-line text-center text-xs text-ink-muted">
+          Проблемы со входом или есть вопрос?{' '}
+          <a
+            href="https://t.me/Herzd?text=%D0%9F%D1%80%D0%B8%D0%B2%D0%B5%D1%82!%20%D0%9D%D1%83%D0%B6%D0%BD%D0%B0%20%D0%BF%D0%BE%D0%BC%D0%BE%D1%89%D1%8C%20%D1%81%D0%BE%20%D0%B2%D1%85%D0%BE%D0%B4%D0%BE%D0%BC%20%D0%B2%20%D0%B4%D0%BD%D0%B5%D0%B2%D0%BD%D0%B8%D0%BA%3A%20"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent-bright font-semibold hover:underline"
+          >
+            Написать @Herzd
+          </a>
+        </div>
       </div>
     </div>
   );
