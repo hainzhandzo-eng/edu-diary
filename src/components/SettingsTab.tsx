@@ -7,6 +7,8 @@ import type { UiSettings } from '../lib/theme';
 import { AppearancePanel } from './AppearancePanel';
 import { AdminAccountsPanel } from './AdminAccountsPanel';
 import { AdminDevicesPanel } from './AdminDevicesPanel';
+import { AdminMaintenancePanel } from './AdminMaintenancePanel';
+import type { MaintenanceStatus } from './MaintenanceScreen';
 
 interface SettingsTabProps {
   supabase: SupabaseClient;
@@ -17,6 +19,8 @@ interface SettingsTabProps {
   profiles: Profile[];
   uiSettings: UiSettings;
   onUiSettingsChange: (next: UiSettings) => void;
+  maintenance: MaintenanceStatus;
+  onMaintenanceChange: (next: MaintenanceStatus) => void;
   onLogout: () => Promise<void>;
   onMutated: () => Promise<void>;
 }
@@ -38,6 +42,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   profiles,
   uiSettings,
   onUiSettingsChange,
+  maintenance,
+  onMaintenanceChange,
   onLogout,
   onMutated,
 }) => {
@@ -232,6 +238,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       {/* 4. Закрытый модуль администрирования (только для Администратора) */}
       {isAdmin && (
         <>
+          <AdminMaintenancePanel
+            supabase={supabase}
+            status={maintenance}
+            onUpdated={onMaintenanceChange}
+          />
           <AdminAccountsPanel
             supabase={supabase}
             currentAccount={account}
