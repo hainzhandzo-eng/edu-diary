@@ -4,11 +4,21 @@ export type ThemePresetId =
   | 'cyber-blue'
   | 'emerald'
   | 'amethyst'
-  | 'manga-paper';
+  | 'manga-paper'
+  | 'oled-black'
+  | 'gold-obsidian'
+  | 'sakura-night'
+  | 'nord-frost'
+  | 'sunset-synth'
+  | 'daylight-clean';
 
 export type WallpaperId =
   | 'none'
   | 'halftone'
+  | 'grid-cyber'
+  | 'mesh-aurora'
+  | 'dots-minimal'
+  | 'stripes-diagonal'
   | 'manga-tokyo'
   | 'manga-moon'
   | 'manga-panels'
@@ -17,11 +27,26 @@ export type WallpaperId =
   | 'meme-brain'
   | 'custom';
 
-export type EffectId = 'none' | 'rain' | 'embers' | 'sakura' | 'dvd' | 'meme-matrix';
+export type EffectId =
+  | 'none'
+  | 'rain'
+  | 'embers'
+  | 'sakura'
+  | 'dvd'
+  | 'meme-matrix'
+  | 'stars'
+  | 'snow'
+  | 'neural'
+  | 'fireflies';
+
 export type SurfaceMode = 'solid' | 'glass';
 export type CornerMode = 'manga' | 'standard' | 'soft';
 export type ScaleMode = 'compact' | 'normal' | 'large';
 export type BlurMode = 'none' | 'low' | 'medium';
+export type FontFamilyMode = 'system' | 'mono' | 'serif' | 'rounded';
+export type CardStyleMode = 'default' | 'glow' | 'outlined' | 'elevated';
+export type NavStyleMode = 'bar' | 'island' | 'compact';
+export type EffectDensityMode = 'low' | 'medium' | 'high';
 
 export interface UiSettings {
   theme: ThemePresetId;
@@ -36,6 +61,13 @@ export interface UiSettings {
   scale: ScaleMode;
   effect: EffectId;
   smoothUi: boolean;
+  // Новые настройки
+  fontFamily: FontFamilyMode;
+  cardStyle: CardStyleMode;
+  navStyle: NavStyleMode;
+  effectDensity: EffectDensityMode;
+  highContrast: boolean;
+  ecoMode: boolean;
 }
 
 export interface ThemePreset {
@@ -69,6 +101,21 @@ export const THEME_PRESETS: ThemePreset[] = [
     textPrimary: '#F8F9FA',
     textSecondary: '#B8BCC8',
     textMuted: '#7C8192',
+  },
+  {
+    id: 'oled-black',
+    label: 'OLED Чёрный',
+    isLight: false,
+    bgPrimary: '#000000',
+    bgSurface: '#08080A',
+    bgElevated: '#121216',
+    borderColor: '#24242C',
+    accentPrimary: '#EF233C',
+    accentBright: '#FF4D62',
+    accentMuted: '#3B0D14',
+    textPrimary: '#FFFFFF',
+    textSecondary: '#C4C4D0',
+    textMuted: '#7A7A8A',
   },
   {
     id: 'manga-noir',
@@ -131,6 +178,66 @@ export const THEME_PRESETS: ThemePreset[] = [
     textMuted: '#8C7BA3',
   },
   {
+    id: 'gold-obsidian',
+    label: 'Золото',
+    isLight: false,
+    bgPrimary: '#0B0A08',
+    bgSurface: '#15130E',
+    bgElevated: '#211D15',
+    borderColor: '#3A3222',
+    accentPrimary: '#D97706',
+    accentBright: '#FBBF24',
+    accentMuted: '#452808',
+    textPrimary: '#FEFCE8',
+    textSecondary: '#D6CEB8',
+    textMuted: '#8E846C',
+  },
+  {
+    id: 'sakura-night',
+    label: 'Ночная Сакура',
+    isLight: false,
+    bgPrimary: '#110910',
+    bgSurface: '#1C111B',
+    bgElevated: '#2A1A28',
+    borderColor: '#452A42',
+    accentPrimary: '#DB2777',
+    accentBright: '#F472B6',
+    accentMuted: '#4D112F',
+    textPrimary: '#FDF2F8',
+    textSecondary: '#D9B8CC',
+    textMuted: '#99758B',
+  },
+  {
+    id: 'nord-frost',
+    label: 'Скандинавия',
+    isLight: false,
+    bgPrimary: '#1D222B',
+    bgSurface: '#252B37',
+    bgElevated: '#2E3645',
+    borderColor: '#3E485C',
+    accentPrimary: '#0EA5E9',
+    accentBright: '#38BDF8',
+    accentMuted: '#12344D',
+    textPrimary: '#ECEFF4',
+    textSecondary: '#C4CDDC',
+    textMuted: '#8694AB',
+  },
+  {
+    id: 'sunset-synth',
+    label: 'Закат Synth',
+    isLight: false,
+    bgPrimary: '#120816',
+    bgSurface: '#1D0E24',
+    bgElevated: '#2B1636',
+    borderColor: '#482559',
+    accentPrimary: '#EA580C',
+    accentBright: '#FB923C',
+    accentMuted: '#4C1B0A',
+    textPrimary: '#FFF7ED',
+    textSecondary: '#D8BFE3',
+    textMuted: '#987BA6',
+  },
+  {
     id: 'manga-paper',
     label: 'Манга-лист',
     isLight: true,
@@ -145,19 +252,38 @@ export const THEME_PRESETS: ThemePreset[] = [
     textSecondary: '#44444F',
     textMuted: '#727280',
   },
+  {
+    id: 'daylight-clean',
+    label: 'Светлая',
+    isLight: true,
+    bgPrimary: '#F1F5F9',
+    bgSurface: '#FFFFFF',
+    bgElevated: '#E2E8F0',
+    borderColor: '#CBD5E1',
+    accentPrimary: '#2563EB',
+    accentBright: '#3B82F6',
+    accentMuted: '#DBEAFE',
+    textPrimary: '#0F172A',
+    textSecondary: '#475569',
+    textMuted: '#64748B',
+  },
 ];
 
 export interface WallpaperOption {
   id: WallpaperId;
   label: string;
-  category: 'base' | 'manga' | 'meme';
+  category: 'base' | 'css' | 'manga' | 'meme';
   fullUrl?: string;
   thumbUrl?: string;
 }
 
 export const WALLPAPER_OPTIONS: WallpaperOption[] = [
   { id: 'none', label: 'Без обоев', category: 'base' },
-  { id: 'halftone', label: 'Скринтон (CSS)', category: 'base' },
+  { id: 'halftone', label: 'Скринтон (CSS)', category: 'css' },
+  { id: 'grid-cyber', label: 'Кибер-сетка', category: 'css' },
+  { id: 'mesh-aurora', label: 'Сияние (CSS)', category: 'css' },
+  { id: 'dots-minimal', label: 'Точки (CSS)', category: 'css' },
+  { id: 'stripes-diagonal', label: 'Диагональ (CSS)', category: 'css' },
   {
     id: 'manga-tokyo',
     label: 'Токийский дождь',
@@ -202,6 +328,84 @@ export const WALLPAPER_OPTIONS: WallpaperOption[] = [
   },
 ];
 
+export interface VibePreset {
+  id: string;
+  label: string;
+  patch: Partial<UiSettings>;
+}
+
+export const VIBE_PRESETS: VibePreset[] = [
+  {
+    id: 'oled-eco',
+    label: 'OLED Эко',
+    patch: {
+      theme: 'oled-black',
+      customAccent: null,
+      wallpaper: 'none',
+      effect: 'none',
+      surface: 'solid',
+      cardStyle: 'outlined',
+      corners: 'standard',
+      navStyle: 'bar',
+      fontFamily: 'system',
+      ecoMode: true,
+    },
+  },
+  {
+    id: 'cyber-neural',
+    label: 'Кибер-нейро',
+    patch: {
+      theme: 'amethyst',
+      customAccent: null,
+      wallpaper: 'grid-cyber',
+      effect: 'neural',
+      effectDensity: 'medium',
+      surface: 'glass',
+      cardStyle: 'glow',
+      corners: 'soft',
+      navStyle: 'island',
+      fontFamily: 'mono',
+      ecoMode: false,
+      smoothUi: true,
+    },
+  },
+  {
+    id: 'cozy-nord',
+    label: 'Уютный Nord',
+    patch: {
+      theme: 'nord-frost',
+      customAccent: null,
+      wallpaper: 'mesh-aurora',
+      effect: 'snow',
+      effectDensity: 'low',
+      surface: 'glass',
+      cardStyle: 'elevated',
+      corners: 'soft',
+      navStyle: 'island',
+      fontFamily: 'rounded',
+      ecoMode: false,
+      smoothUi: true,
+    },
+  },
+  {
+    id: 'daylight-min',
+    label: 'Светлый день',
+    patch: {
+      theme: 'daylight-clean',
+      customAccent: null,
+      wallpaper: 'dots-minimal',
+      effect: 'none',
+      surface: 'solid',
+      cardStyle: 'elevated',
+      corners: 'soft',
+      navStyle: 'bar',
+      fontFamily: 'system',
+      ecoMode: false,
+      smoothUi: true,
+    },
+  },
+];
+
 export const DEFAULT_UI_SETTINGS: UiSettings = {
   theme: 'crimson',
   customAccent: null,
@@ -215,6 +419,12 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   scale: 'normal',
   effect: 'none',
   smoothUi: false,
+  fontFamily: 'system',
+  cardStyle: 'default',
+  navStyle: 'bar',
+  effectDensity: 'medium',
+  highContrast: false,
+  ecoMode: false,
 };
 
 const STORAGE_KEY = 'edu_diary_ui_settings_v1';
@@ -307,10 +517,13 @@ export function applyUiSettings(settings: UiSettings): void {
     ? mixHex(settings.customAccent, preset.bgPrimary, preset.isLight ? 0.84 : 0.72)
     : preset.accentMuted;
 
+  const [ar, ag, ab] = hexToRgb(accentPrimary);
   const [sr, sg, sb] = hexToRgb(preset.bgSurface);
   const [er, eg, eb] = hexToRgb(preset.bgElevated);
-  const surfaceAlpha = settings.surface === 'glass' ? (preset.isLight ? 0.8 : 0.78) : 1;
-  const elevatedAlpha = settings.surface === 'glass' ? (preset.isLight ? 0.86 : 0.84) : 1;
+
+  const effectiveSurface = settings.ecoMode ? 'solid' : settings.surface;
+  const surfaceAlpha = effectiveSurface === 'glass' ? (preset.isLight ? 0.8 : 0.76) : 1;
+  const elevatedAlpha = effectiveSurface === 'glass' ? (preset.isLight ? 0.86 : 0.82) : 1;
 
   root.style.setProperty('--bg-primary', preset.bgPrimary);
   root.style.setProperty('--bg-surface', `rgba(${sr}, ${sg}, ${sb}, ${surfaceAlpha})`);
@@ -321,18 +534,38 @@ export function applyUiSettings(settings: UiSettings): void {
   root.style.setProperty('--accent-primary', accentPrimary);
   root.style.setProperty('--accent-bright', accentBright);
   root.style.setProperty('--accent-muted', accentMuted);
+  root.style.setProperty('--accent-rgb', `${ar}, ${ag}, ${ab}`);
 
   root.style.setProperty('--text-primary', preset.textPrimary);
   root.style.setProperty('--text-secondary', preset.textSecondary);
   root.style.setProperty('--text-muted', preset.textMuted);
+  root.style.colorScheme = preset.isLight ? 'light' : 'dark';
 
   root.dataset.theme = preset.id;
   root.dataset.themeMode = preset.isLight ? 'light' : 'dark';
-  root.dataset.surface = settings.surface;
+  root.dataset.surface = effectiveSurface;
   root.dataset.corners = settings.corners;
   root.dataset.scale = settings.scale;
-  root.dataset.smoothUi = settings.smoothUi ? 'true' : 'false';
+  root.dataset.font = settings.fontFamily;
+  root.dataset.cardStyle = settings.cardStyle;
+  root.dataset.navStyle = settings.navStyle;
+  root.dataset.highContrast = settings.highContrast ? 'true' : 'false';
+  root.dataset.ecoMode = settings.ecoMode ? 'true' : 'false';
+  root.dataset.smoothUi = settings.smoothUi && !settings.ecoMode ? 'true' : 'false';
   root.dataset.hasWallpaper = settings.wallpaper !== 'none' ? 'true' : 'false';
+
+  // Синхронизация статус-бара Android / iOS PWA (<meta name="theme-color">)
+  try {
+    let meta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'theme-color';
+      document.head.appendChild(meta);
+    }
+    meta.content = preset.bgSurface;
+  } catch {
+    // ignore
+  }
 
   // Синхронизация цвета шапки и фона с Telegram Mini App
   try {
