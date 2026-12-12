@@ -150,3 +150,148 @@ input, select, textarea, .ProseMirror {
   outline: none;
   color: var(--text-primary);
 }
+/* ===== Кросс-экосистемная оптимизация (iOS / Android / macOS / Windows / PWA) ===== */
+html,
+body {
+  overscroll-behavior-y: none;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
+@media (max-width: 768px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Тонкие скроллбары для Windows / macOS / Linux */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 9999px;
+}
+
+/* Стекло с поддержкой iOS Safari (-webkit-backdrop-filter) */
+html[data-surface='glass'] .bg-bg-surface,
+html[data-surface='glass'] .nav-glass-surface {
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+}
+
+html[data-eco-mode='true'] .bg-bg-surface,
+html[data-eco-mode='true'] .nav-glass-surface {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* ===== Выбор шрифта ===== */
+html[data-font='system'] body {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+}
+html[data-font='mono'] body {
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+}
+html[data-font='serif'] body {
+  font-family: Georgia, 'Times New Roman', Cambria, serif;
+}
+html[data-font='rounded'] body {
+  font-family: ui-rounded, 'SF Pro Rounded', 'Nunito', 'Quicksand', system-ui, sans-serif;
+}
+
+/* ===== Стиль карточек ===== */
+html[data-card-style='glow'] main section,
+html[data-card-style='glow'] main article {
+  box-shadow: 0 0 0 1px rgba(var(--accent-rgb, 217, 30, 42), 0.28),
+    0 8px 24px -10px rgba(var(--accent-rgb, 217, 30, 42), 0.45);
+}
+
+html[data-card-style='outlined'] main section,
+html[data-card-style='outlined'] main article {
+  border-width: 2px;
+}
+
+html[data-card-style='elevated'] main section,
+html[data-card-style='elevated'] main article {
+  box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.55);
+}
+
+/* ===== Повышенный контраст ===== */
+html[data-high-contrast='true'] {
+  --border-color: var(--text-muted);
+}
+html[data-high-contrast='true'] main section,
+html[data-high-contrast='true'] main article {
+  border-width: 1.5px;
+}
+
+/* ===== 4 новых лёгких CSS-обоев (0 КБ) ===== */
+.bg-wp-grid-cyber {
+  background-color: var(--bg-primary);
+  background-image: linear-gradient(
+      rgba(var(--accent-rgb, 217, 30, 42), 0.14) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      90deg,
+      rgba(var(--accent-rgb, 217, 30, 42), 0.14) 1px,
+      transparent 1px
+    );
+  background-size: 32px 32px;
+}
+
+.bg-wp-mesh-aurora {
+  background-color: var(--bg-primary);
+  background-image: radial-gradient(
+      circle at 18% 18%,
+      rgba(var(--accent-rgb, 217, 30, 42), 0.28),
+      transparent 45%
+    ),
+    radial-gradient(
+      circle at 82% 78%,
+      rgba(56, 189, 248, 0.2),
+      transparent 48%
+    ),
+    radial-gradient(
+      circle at 75% 20%,
+      rgba(168, 85, 247, 0.18),
+      transparent 40%
+    );
+}
+
+.bg-wp-dots-minimal {
+  background-color: var(--bg-primary);
+  background-image: radial-gradient(
+    rgba(var(--accent-rgb, 217, 30, 42), 0.24) 1.2px,
+    transparent 1.2px
+  );
+  background-size: 22px 22px;
+}
+
+.bg-wp-stripes-diagonal {
+  background-color: var(--bg-primary);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(var(--accent-rgb, 217, 30, 42), 0.08) 0,
+    rgba(var(--accent-rgb, 217, 30, 42), 0.08) 2px,
+    transparent 2px,
+    transparent 18px
+  );
+}
