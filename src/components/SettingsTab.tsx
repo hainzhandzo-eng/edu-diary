@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Check, LogOut, UserCheck, Users } from 'lucide-react';
+import {
+  BookOpen,
+  Bug,
+  Check,
+  Lightbulb,
+  LogOut,
+  MessageCircle,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccountRecord, GroupRecord, Profile, UserRole } from '../types/database';
 import { ROLE_LABELS, isAdminAccount } from '../lib/permissions';
@@ -9,6 +18,12 @@ import { AdminAccountsPanel } from './AdminAccountsPanel';
 import { AdminDevicesPanel } from './AdminDevicesPanel';
 import { AdminMaintenancePanel } from './AdminMaintenancePanel';
 import type { MaintenanceStatus } from './MaintenanceScreen';
+
+const SUPPORT_TG_USERNAME = 'Herzd';
+
+function buildTelegramSupportUrl(text: string): string {
+  return `https://t.me/${SUPPORT_TG_USERNAME}?text=${encodeURIComponent(text)}`;
+}
 
 interface SettingsTabProps {
   supabase: SupabaseClient;
@@ -104,6 +119,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     await onMutated();
   };
 
+  const groupLabel = activeGroup?.name || account.group_name || 'не указана';
+  const bugUrl = buildTelegramSupportUrl(
+    `Привет! Нашёл(ла) ошибку в дневнике (группа: ${groupLabel}, логин: ${account.login}): `,
+  );
+  const ideaUrl = buildTelegramSupportUrl(
+    `Привет! Есть предложение по улучшению дневника (группа: ${groupLabel}): `,
+  );
+
   return (
     <div className="space-y-5">
       {/* 1. Кастомизация интерфейса (темы, манга/мемные обои, анимации) */}
@@ -169,7 +192,51 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         )}
       </section>
 
-      {/* 3. Панель Старосты: выдача прав на ведение ДЗ внутри своей группы */}
+      {/* 3. Техподдержка и предложения */}
+      <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <MessageCircle size={18} className="text-accent-bright shrink-0" />
+            <h2 className="text-base font-bold text-ink-primary">Техподдержка</h2>
+          </div>
+          <a
+            href={`https://t.me/${SUPPORT_TG_USERNAME}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs font-mono font-semibold text-accent-bright hover:underline"
+          >
+            @{SUPPORT_TG_USERNAME}
+          </a>
+        </div>
+
+        <p className="text-xs text-ink-secondary leading-relaxed">
+          Нашли баг, не сходится расписание или есть идея, как сделать дневник удобнее? Напишите в
+          Telegram — поможем и доработаем.
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <a
+            href={bugUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="touch-target px-3 py-2.5 rounded-lg bg-bg-elevated border border-line hover:border-accent-bright text-xs font-semibold text-ink-primary flex items-center justify-center gap-2"
+          >
+            <Bug size={15} className="text-accent-bright shrink-0" />
+            <span>Сообщить об ошибке</span>
+          </a>
+          <a
+            href={ideaUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="touch-target px-3 py-2.5 rounded-lg bg-bg-elevated border border-line hover:border-accent-bright text-xs font-semibold text-ink-primary flex items-center justify-center gap-2"
+          >
+            <Lightbulb size={15} className="text-accent-bright shrink-0" />
+            <span>Предложить идею</span>
+          </a>
+        </div>
+      </section>
+
+      {/* 4. Панель Старосты: выдача прав на ведение ДЗ внутри своей группы */}
       {isHeadman && activeGroup && (
         <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
           <div className="flex items-center gap-2">
@@ -235,7 +302,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </section>
       )}
 
-      {/* 4. Закрытый модуль администрирования (только для Администратора) */}
+      {/* 5. Закрытый модуль администрирования (только для Администратора) */}
       {isAdmin && (
         <>
           <AdminMaintenancePanel
