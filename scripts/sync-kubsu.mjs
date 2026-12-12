@@ -30,34 +30,52 @@ function normalizeShortFio(raw) {
   if (!raw) return '';
   return raw
     .replace(/\s+/g, ' ')
-    .replace(/([А-ЯЁ])\.\s+([А-ЯЁ])\./g, '$1.$2.')
+    .replace(/([А-ЯЁA-Z])\.\s+([А-ЯЁA-Z])\./g, '$1.$2.')
     .trim()
     .toLowerCase();
+}
+
+function addFioKeys(map, surnamePart, first, middle, fullClean) {
+  const s = surnamePart.trim().toLowerCase();
+  if (!s || !first) return;
+  const f = first[0].toLowerCase();
+
+  if (middle) {
+    const m = middle[0].toLowerCase();
+    map.set(`${s} ${f}.${m}.`, fullClean);
+    map.set(`${s} ${f}.${m}`, fullClean);
+  }
+  const keyShort = `${s} ${f}.`;
+  if (!map.has(keyShort)) {
+    map.set(keyShort, fullClean);
+  }
 }
 
 function registerFullName(map, fullName) {
   if (!fullName || typeof fullName !== 'string') return;
   const clean = fullName.replace(/\s+/g, ' ').trim();
   const parts = clean.split(' ');
-  if (parts.length < 2 || parts.length > 3) return;
-  if (!parts.every((p) => /^[А-ЯЁ][а-яё-]+$/.test(p))) return;
+  if (parts.length < 2 || parts.length > 5) return;
+  if (!parts.every((p) => /^[А-ЯЁA-Z][а-яёa-z-]+$/.test(p))) return;
 
-  const [surname, first, middle] = parts;
-  if (middle) {
-    const keyFull = `${surname.toLowerCase()} ${first[0].toLowerCase()}.${middle[0].toLowerCase()}.`;
-    const keyNoDot = `${surname.toLowerCase()} ${first[0].toLowerCase()}.${middle[0].toLowerCase()}`;
-    map.set(keyFull, clean);
-    map.set(keyNoDot, clean);
+  // Стандартный вариант: 1 слово фамилии + имя + (отчество)
+  addFioKeys(map, parts[0], parts[1], parts[2], clean);
+
+  // Составная фамилия из 2 слов: "Тайеб Шериф" + имя + (отчество)
+  if (parts.length >= 3) {
+    addFioKeys(map, `${parts[0]} ${parts[1]}`, parts[2], parts[3], clean);
   }
-  const keyShort = `${surname.toLowerCase()} ${first[0].toLowerCase()}.`;
-  if (!map.has(keyShort)) {
-    map.set(keyShort, clean);
+
+  // Составная фамилия из 3 слов (на всякий случай)
+  if (parts.length >= 4) {
+    addFioKeys(map, `${parts[0]} ${parts[1]} ${parts[2]}`, parts[3], parts[4], clean);
   }
 }
 
 function collectFullNamesFromText(map, text) {
   if (!text || typeof text !== 'string') return;
-  const re = /[А-ЯЁ][а-яё-]+\s+[А-ЯЁ][а-яё-]+\s+[А-ЯЁ][а-яё-]+/g;
+  // Захватываем и 3-словные, и 4-словные полные ФИО
+  const re = /[А-ЯЁ][а-яё-]+(?:\s+[А-ЯЁ][а-яё-]+){2,3}/g;
   let m;
   while ((m = re.exec(text)) !== null) {
     registerFullName(map, m[0]);
@@ -79,8 +97,14 @@ function collectFullNamesFromJson(map, node, depth = 0) {
     const fn = node.first_name || node.firstName || node.given_name;
     const mn = node.middle_name || node.middleName || node.patronymic || node.second_name;
     if (typeof ln === 'string' && typeof fn === 'string') {
-      const joined = [ln, fn, typeof mn === 'string' ? mn : ''].filter(Boolean).join(' ');
+      const cleanLn = ln.replace(/\s+/g, ' ').trim();
+      const cleanFn = fn.replace(/\s+/g, ' ').trim();
+      const cleanMn = typeof mn === 'string' ? mn.replace(/\s+/g, ' ').trim() : '';
+      const joined = [cleanLn, cleanFn, cleanMn].filter(Boolean).join(' ');
       registerFullName(map, joined);
+      if (cleanLn && cleanFn) {
+        addFioKeys(map, cleanLn, cleanFn, cleanMn || undefined, joined);
+      }
     }
     for (const val of Object.values(node)) {
       collectFullNamesFromJson(map, val, depth + 1);
@@ -105,7 +129,7 @@ function resolveFullTeacher(map, rawTeacher) {
 
 function isAbbreviatedTeacher(name) {
   if (!name) return false;
-  return /[А-ЯЁ]\./.test(name);
+  return /[А-ЯЁA-Z]\./.test(name);
 }
 
 async function scrapeGroup(page, externalGroupId) {
@@ -151,6 +175,12 @@ async function scrapeGroup(page, externalGroupId) {
         { day: 6, re: /^(?:суббота|сб)(?:$|[\s,.\d])/i },
         { day: 7, re: /^(?:воскресенье|вс)(?:$|[\s,.\d])/i },
       ];
+
+      // Поддержка обычных и составных фамилий (1–3 слова) + инициалы (1–2)
+      const teacherLineRe =
+        /^[А-ЯЁA-Z][а-яёa-z-]+(?:\s+[А-ЯЁA-Z][а-яёa-z-]+){0,2}\s+[А-ЯЁA-Z]\.(?:\s*[А-ЯЁA-Z]\.?)?$/;
+      const teacherTrailingRe =
+        /\s+([А-ЯЁA-Z][а-яёa-z-]+(?:\s+[А-ЯЁA-Z][а-яёa-z-]+){0,2}\s+[А-ЯЁA-Z]\.(?:\s*[А-ЯЁA-Z]\.?)?)$/;
 
       const allEls = Array.from(document.querySelectorAll('div, span, p, th, td, button'));
 
@@ -258,22 +288,32 @@ async function scrapeGroup(page, externalGroupId) {
           if (tm) lessonType = tm[1];
         }
 
-        const teacherRe = /^[А-ЯЁ][а-яё-]+\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.?$/;
         let teacher = null;
         const subjectParts = [];
         for (const line of restLines) {
-          if (!teacher && teacherRe.test(line)) {
+          if (!teacher && teacherLineRe.test(line)) {
             teacher = line;
           } else {
             subjectParts.push(line);
           }
         }
 
-        const subject = (subjectParts.join(' ') || restLines[0] || '').trim();
+        let subject = (subjectParts.join(' ') || restLines[0] || '').trim();
         const titleAttr =
           card.getAttribute('title') ||
           card.querySelector('[title]')?.getAttribute('title') ||
           '';
+
+        if (titleAttr && titleAttr.trim().length > subject.length) {
+          subject = titleAttr.trim();
+        }
+
+        // Если ФИО оказалось приклеено в конце строки дисциплины — аккуратно отделяем
+        const trailingMatch = subject.match(teacherTrailingRe);
+        if (trailingMatch) {
+          if (!teacher) teacher = trailingMatch[1].trim();
+          subject = subject.slice(0, trailingMatch.index).trim();
+        }
 
         items.push({
           day_of_week: nearestCol.day,
@@ -281,7 +321,7 @@ async function scrapeGroup(page, externalGroupId) {
           start_time: nearestRow.start,
           end_time: nearestRow.end,
           lesson_type: lessonType,
-          subject: titleAttr && titleAttr.length > subject.length ? titleAttr.trim() : subject,
+          subject,
           teacher: teacher || null,
           cx: Math.round(cx),
           cy: Math.round(cy),
