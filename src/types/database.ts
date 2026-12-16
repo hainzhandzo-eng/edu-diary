@@ -1,5 +1,10 @@
-export type UserRole = 'student' | 'responsible' | 'headman' | 'admin';
-
+export type UserRole =
+  | 'student'
+  | 'responsible'
+  | 'headman'
+  | 'tester'
+  | 'junior_admin'
+  | 'admin';
 export interface GroupRecord {
   id: string;
   name: string;
