@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccountRecord, GroupRecord, Profile, UserRole } from '../types/database';
-import { ROLE_LABELS } from '../lib/permissions';
+import { ROLE_LABELS, isGlobalRole, isSeniorAdmin } from '../lib/permissions';
 
 interface AdminAccountsPanelProps {
   supabase: SupabaseClient;
@@ -74,13 +74,15 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
   profiles,
   onMutated,
 }) => {
+  const isSenior = isSeniorAdmin(currentAccount);
+  const canEditAccount = (acc: AccountRecord) => isSenior || !isGlobalRole(acc.role);
+
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
   const [filterGroup, setFilterGroup] = useState<string>('all');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [lastCreatedCreds, setLastCreatedCreds] = useState<{ login: string; password: string } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // Выбранные учётки и пароли, выданные/сброшенные в текущей сессии (только в памяти)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [issuedPasswords, setIssuedPasswords] = useState<Record<string, string>>({});
   const [bulkProgress, setBulkProgress] = useState<string | null>(null);
@@ -107,7 +109,6 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
   const [editCanSched, setEditCanSched] = useState(false);
   const [editActive, setEditActive] = useState(true);
 
-  // Список студентов для журнала посещаемости
   const [newStudentName, setNewStudentName] = useState('');
 
   useEffect(() => {
@@ -128,9 +129,10 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
   }, [supabase]);
 
   const applyRolePreset = (role: UserRole, mode: 'new' | 'edit') => {
-    const hw = role === 'admin' || role === 'headman' || role === 'responsible';
-    const att = role === 'admin' || role === 'headman';
-    const sched = role === 'admin' || role === 'headman';
+    const hw =
+      role === 'admin' || role === 'junior_admin' || role === 'headman' || role === 'responsible';
+    const att = role === 'admin' || role === 'junior_admin' || role === 'headman';
+    const sched = role === 'admin' || role === 'junior_admin' || role === 'headman';
     if (mode === 'new') {
       setNewRole(role);
       setNewCanHw(hw);
@@ -156,7 +158,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
       p_login: loginTrim,
       p_password: passVal,
       p_full_name: newName.trim(),
-      p_group_id: newRole === 'admin' ? null : newGroupId || null,
+      p_group_id: isGlobalRole(newRole) ? null : newGroupId || null,
       p_role: newRole,
       p_can_manage_homework: newCanHw,
       p_can_mark_attendance: newCanAtt,
@@ -182,6 +184,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
   };
 
   const startEdit = (acc: AccountRecord) => {
+    if (!canEditAccount(acc)) return;
     setEditingId(acc.id);
     setEditName(acc.full_name);
     setEditLogin(acc.login);
@@ -208,7 +211,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
       p_login: loginTrim,
       p_new_password: passTrim || null,
       p_full_name: editName.trim(),
-      p_group_id: editRole === 'admin' ? null : editGroupId || null,
+      p_group_id: isGlobalRole(editRole) ? null : editGroupId || null,
       p_role: editRole,
       p_can_manage_homework: editCanHw,
       p_can_mark_attendance: editCanAtt,
@@ -235,14 +238,15 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
     await loadAccounts();
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (acc: AccountRecord) => {
+    if (!canEditAccount(acc)) return;
     if (!window.confirm('Удалить учётную запись навсегда?')) return;
     setStatusMsg(null);
-    const { data } = await supabase.rpc('admin_delete_account', { p_id: id });
+    const { data } = await supabase.rpc('admin_delete_account', { p_id: acc.id });
     if (data?.ok) {
       setSelectedIds((prev) => {
         const next = new Set(prev);
-        next.delete(id);
+        next.delete(acc.id);
         return next;
       });
       setStatusMsg('Учётная запись удалена');
@@ -291,12 +295,13 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
 
   const filteredAccounts = accounts.filter((a) => {
     if (filterGroup === 'all') return true;
-    if (filterGroup === 'admins') return a.role === 'admin';
+    if (filterGroup === 'admins') return isGlobalRole(a.role);
     return a.group_id === filterGroup;
   });
 
-  const selectedInFilter = filteredAccounts.filter((a) => selectedIds.has(a.id));
-  const exportTargets = selectedInFilter.length > 0 ? selectedInFilter : filteredAccounts;
+  const editableFiltered = filteredAccounts.filter(canEditAccount);
+  const selectedInFilter = editableFiltered.filter((a) => selectedIds.has(a.id));
+  const exportTargets = selectedInFilter.length > 0 ? selectedInFilter : editableFiltered;
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -308,7 +313,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
   };
 
   const selectAllFiltered = () => {
-    setSelectedIds(new Set(filteredAccounts.map((a) => a.id)));
+    setSelectedIds(new Set(editableFiltered.map((a) => a.id)));
   };
 
   const clearSelection = () => {
@@ -318,7 +323,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
   const getFileScopeSlug = () => {
     if (selectedInFilter.length > 0) return `vybrano-${selectedInFilter.length}`;
     if (filterGroup === 'all') return 'vse-gruppy';
-    if (filterGroup === 'admins') return 'admins';
+    if (filterGroup === 'admins') return 'staff';
     const gName = groups.find((g) => g.id === filterGroup)?.name || 'group';
     return gName.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '-');
   };
@@ -330,17 +335,18 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
     const siteUrl = typeof window !== 'undefined' ? window.location.origin : '';
     const dateStamp = new Date().toISOString().slice(0, 10);
 
-    // Группируем по названию группы
     const byGroup = new Map<string, AccountRecord[]>();
     for (const acc of list) {
-      const key = acc.group_name || (acc.role === 'admin' ? 'Администраторы' : 'Без группы');
+      const key =
+        acc.group_name ||
+        (isGlobalRole(acc.role) ? 'Администрация и тестировщики' : 'Без группы');
       const arr = byGroup.get(key) || [];
       arr.push(acc);
       byGroup.set(key, arr);
     }
 
     const lines: string[] = [
-      `ЭЛЕКТРОННЫЙ ДНЕВНИК — ДОСТУПЫ ДЛЯ ВХОДА`,
+      `СЕРВИС — ДОСТУПЫ ДЛЯ ВХОДА`,
       `Сайт: ${siteUrl}`,
       `Выгружено: ${new Date().toLocaleString('ru-RU')}`,
       `Участников: ${list.length}`,
@@ -384,7 +390,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
         return a.full_name.localeCompare(b.full_name, 'ru');
       })
       .map((acc) => [
-        acc.group_name || (acc.role === 'admin' ? 'Администраторы' : 'Без группы'),
+        acc.group_name || (isGlobalRole(acc.role) ? 'Администрация и тестеры' : 'Без группы'),
         acc.full_name,
         ROLE_LABELS[acc.role] || acc.role,
         acc.login,
@@ -404,14 +410,16 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
   };
 
   const handleBulkResetAndExport = async () => {
-    const targets = exportTargets.filter((a) => a.id !== currentAccount.id);
+    const targets = exportTargets.filter(
+      (a) => a.id !== currentAccount.id && canEditAccount(a),
+    );
     if (targets.length === 0) {
-      setStatusMsg('Нет подходящих аккаунтов для сброса (свой админский аккаунт защищён).');
+      setStatusMsg('Нет подходящих аккаунтов для сброса.');
       return;
     }
 
     const ok = window.confirm(
-      `Сгенерировать НОВЫЕ пароли для ${targets.length} учётных записей и сразу скачать файл для раздачи?\n\nСтарые пароли этих участников перестанут работать. Ваш собственный пароль администратора затронут не будет.`,
+      `Сгенерировать НОВЫЕ пароли для ${targets.length} учётных записей и сразу скачать файл для раздачи?\n\nСтарые пароли этих участников перестанут работать.`,
     );
     if (!ok) return;
 
@@ -430,7 +438,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
         p_login: acc.login,
         p_new_password: freshPass,
         p_full_name: acc.full_name,
-        p_group_id: acc.role === 'admin' ? null : acc.group_id || null,
+        p_group_id: isGlobalRole(acc.role) ? null : acc.group_id || null,
         p_role: acc.role,
         p_can_manage_homework: acc.can_manage_homework,
         p_can_mark_attendance: acc.can_mark_attendance,
@@ -453,7 +461,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
     setStatusMsg(
       failCount > 0
         ? `Выданы новые пароли: ${successCount}, ошибок: ${failCount}. Файл TXT скачан.`
-        : `Выданы новые пароли для ${successCount} учётных записей. Файл TXT скачан (можно также скачать CSV).`,
+        : `Выданы новые пароли для ${successCount} учётных записей. Файл TXT скачан.`,
     );
     await loadAccounts();
   };
@@ -474,7 +482,9 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
             Администрирование учётных записей
           </h2>
           <p className="text-xs text-ink-secondary">
-            Закрытый модуль: создание, смена логинов/паролей, групп, прав и выгрузка доступов
+            {isSenior
+              ? 'Полный доступ: создание любых ролей (включая младших админов и тестировщиков), смена паролей и выгрузка'
+              : 'Младший админ: управление учётками студентов, ответственных и старост'}
           </p>
         </div>
       </div>
@@ -571,10 +581,12 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
             <option value="student">Студент</option>
             <option value="responsible">Ответственный</option>
             <option value="headman">Староста</option>
-            <option value="admin">Администратор</option>
+            {isSenior && <option value="tester">Тестировщик</option>}
+            {isSenior && <option value="junior_admin">Младший админ</option>}
+            {isSenior && <option value="admin">Старший админ</option>}
           </select>
 
-          {newRole !== 'admin' && (
+          {!isGlobalRole(newRole) && (
             <select
               value={newGroupId}
               onChange={(e) => setNewGroupId(e.target.value)}
@@ -589,7 +601,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
           )}
         </div>
 
-        {newRole !== 'admin' && (
+        {!isGlobalRole(newRole) && (
           <div className="grid grid-cols-3 gap-1.5">
             <button type="button" onClick={() => setNewCanHw(!newCanHw)} className={permBtn(newCanHw)}>
               ДЗ
@@ -611,7 +623,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
         </button>
       </form>
 
-      {/* 2. Список всех учётных записей с фильтром, выбором и выгрузкой логинов/паролей */}
+      {/* 2. Список всех учётных записей */}
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h3 className="text-sm font-bold text-ink-primary">
@@ -626,7 +638,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
             className="min-h-[38px] px-2.5 py-1 rounded-lg bg-bg-elevated border border-line text-xs text-ink-primary"
           >
             <option value="all">Все группы</option>
-            <option value="admins">Только админы</option>
+            <option value="admins">Админы и тестеры</option>
             {groups.map((g) => (
               <option key={g.id} value={g.id}>
                 {g.name}
@@ -643,14 +655,14 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
               <span className="text-ink-primary font-semibold">
                 {selectedInFilter.length > 0
                   ? `выбрано ${selectedInFilter.length}`
-                  : `вся выборка (${filteredAccounts.length})`}
+                  : `вся доступная выборка (${editableFiltered.length})`}
               </span>
             </span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={selectAllFiltered}
-                disabled={filteredAccounts.length === 0}
+                disabled={editableFiltered.length === 0}
                 className="px-2 py-1 rounded bg-bg-elevated border border-line text-[11px] font-semibold text-ink-secondary disabled:opacity-50"
               >
                 Выбрать всех
@@ -696,15 +708,11 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
               <span>{bulkProgress || 'Выдать новые пароли и скачать TXT'}</span>
             </button>
           </div>
-
-          <p className="text-[11px] text-ink-muted leading-snug">
-            Старые пароли хранятся в БД в виде хеша. Чтобы выгрузить файл с открытыми паролями для
-            раздачи, отметьте нужных участников (или выберите группу) и нажмите «Выдать новые пароли».
-          </p>
         </div>
 
         <div className="space-y-2">
           {filteredAccounts.map((acc) => {
+            const editable = canEditAccount(acc);
             const isSelected = selectedIds.has(acc.id);
             const hasSessionPass = Boolean(issuedPasswords[acc.login]);
 
@@ -717,13 +725,15 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start gap-2.5 min-w-0">
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => toggleSelect(acc.id)}
-                      aria-label={`Выбрать ${acc.full_name}`}
-                      className="mt-1 w-4 h-4 accent-red-600 shrink-0 cursor-pointer"
-                    />
+                    {editable && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelect(acc.id)}
+                        aria-label={`Выбрать ${acc.full_name}`}
+                        className="mt-1 w-4 h-4 accent-red-600 shrink-0 cursor-pointer"
+                      />
+                    )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-semibold text-sm text-ink-primary truncate">
@@ -742,10 +752,10 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                       </div>
                       <div className="text-xs text-ink-secondary">
                         Логин: <span className="text-ink-primary font-mono">{acc.login}</span> •{' '}
-                        {ROLE_LABELS[acc.role]}
+                        {ROLE_LABELS[acc.role] || acc.role}
                         {acc.group_name ? ` • ${acc.group_name}` : ''}
                       </div>
-                      {acc.role !== 'admin' && (
+                      {!isGlobalRole(acc.role) && (
                         <div className="text-[11px] text-ink-muted mt-0.5">
                           Права:{' '}
                           {[
@@ -760,30 +770,31 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => (editingId === acc.id ? setEditingId(null) : startEdit(acc))}
-                      className="touch-target flex items-center justify-center rounded-lg bg-bg-elevated border border-line text-ink-primary"
-                      aria-label="Редактировать аккаунт"
-                    >
-                      <Pencil size={15} />
-                    </button>
-                    {acc.id !== currentAccount.id && (
+                  {editable && (
+                    <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => handleDelete(acc.id)}
-                        className="touch-target flex items-center justify-center rounded-lg bg-bg-elevated border border-line text-accent-bright"
-                        aria-label="Удалить аккаунт"
+                        onClick={() => (editingId === acc.id ? setEditingId(null) : startEdit(acc))}
+                        className="touch-target flex items-center justify-center rounded-lg bg-bg-elevated border border-line text-ink-primary"
+                        aria-label="Редактировать аккаунт"
                       >
-                        <Trash2 size={15} />
+                        <Pencil size={15} />
                       </button>
-                    )}
-                  </div>
+                      {acc.id !== currentAccount.id && (
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(acc)}
+                          className="touch-target flex items-center justify-center rounded-lg bg-bg-elevated border border-line text-accent-bright"
+                          aria-label="Удалить аккаунт"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                {/* Форма редактирования аккаунта (логин, пароль, группа, роль, права, статус) */}
-                {editingId === acc.id && (
+                {editingId === acc.id && editable && (
                   <form onSubmit={handleSaveEdit} className="space-y-2.5 pt-2.5 border-t border-line">
                     <input
                       type="text"
@@ -829,10 +840,12 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                         <option value="student">Студент</option>
                         <option value="responsible">Ответственный</option>
                         <option value="headman">Староста</option>
-                        <option value="admin">Администратор</option>
+                        {isSenior && <option value="tester">Тестировщик</option>}
+                        {isSenior && <option value="junior_admin">Младший админ</option>}
+                        {isSenior && <option value="admin">Старший админ</option>}
                       </select>
 
-                      {editRole !== 'admin' && (
+                      {!isGlobalRole(editRole) && (
                         <select
                           value={editGroupId}
                           onChange={(e) => setEditGroupId(e.target.value)}
@@ -847,7 +860,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                       )}
                     </div>
 
-                    {editRole !== 'admin' && (
+                    {!isGlobalRole(editRole) && (
                       <div className="grid grid-cols-3 gap-1.5">
                         <button type="button" onClick={() => setEditCanHw(!editCanHw)} className={permBtn(editCanHw)}>
                           ДЗ
@@ -872,7 +885,11 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                         }`}
                       >
                         {editActive ? <CheckCircle2 size={14} /> : <Ban size={14} />}
-                        <span>{editActive ? 'Аккаунт активен (нажмите, чтобы отключить)' : 'Аккаунт отключён (нажмите, чтобы включить)'}</span>
+                        <span>
+                          {editActive
+                            ? 'Аккаунт активен (нажмите, чтобы отключить)'
+                            : 'Аккаунт отключён (нажмите, чтобы включить)'}
+                        </span>
                       </button>
                     )}
 
