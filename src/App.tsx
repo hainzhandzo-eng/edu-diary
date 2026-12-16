@@ -9,10 +9,12 @@ import {
 } from './lib/supabase';
 import {
   ROLE_LABELS,
+  canBypassMaintenance,
   canEditSchedule,
   canManageHomework,
   canMarkAttendance,
-  isAdminAccount,
+  canSwitchGroups,
+  isSeniorAdmin,
 } from './lib/permissions';
 import {
   loadUiSettings,
@@ -106,9 +108,10 @@ export const App: React.FC = () => {
   );
 
   const account = authSession?.account ?? null;
-  const isAdmin = isAdminAccount(account);
+  const isSenior = isSeniorAdmin(account);
+  const canSwitch = canSwitchGroups(account);
+  const canBypassMaint = canBypassMaintenance(account);
 
-  // Загрузка статуса технических работ
   const fetchMaintenance = useCallback(async () => {
     const { data, error } = await supabase.rpc('get_maintenance_status');
     if (!error && data && typeof data === 'object') {
@@ -126,7 +129,6 @@ export const App: React.FC = () => {
     fetchMaintenance();
   }, [fetchMaintenance]);
 
-  // Мгновенное переключение режима техработ в реальном времени у всех пользователей
   useEffect(() => {
     const channel = supabase
       .channel('app_settings_maintenance')
@@ -174,7 +176,6 @@ export const App: React.FC = () => {
     }
   };
 
-  // Проверка и обновление сессии/прав с сервера
   useEffect(() => {
     if (!authSession?.token) return;
     let active = true;
@@ -195,7 +196,6 @@ export const App: React.FC = () => {
     };
   }, [supabase]);
 
-  // Загружаем доступные группы (у обычного пользователя — его группа, у админа — все 5)
   useEffect(() => {
     if (!authSession?.token) {
       setGroups([]);
@@ -218,7 +218,7 @@ export const App: React.FC = () => {
 
   const activeGroup = useMemo<GroupRecord | null>(() => {
     if (!account) return null;
-    if (isAdmin) {
+    if (canSwitch) {
       return groups.find((g) => g.id === adminGroupId) ?? groups[0] ?? null;
     }
     if (account.group_id) {
@@ -230,7 +230,7 @@ export const App: React.FC = () => {
       );
     }
     return null;
-  }, [account, isAdmin, groups, adminGroupId]);
+  }, [account, canSwitch, groups, adminGroupId]);
 
   const fetchAllGroupData = useCallback(async () => {
     if (!authSession?.token || !activeGroup) return;
@@ -262,7 +262,6 @@ export const App: React.FC = () => {
     fetchAllGroupData();
   }, [fetchAllGroupData]);
 
-  // Отфильтрованное по активному режиму и отсортированное по дню недели -> паре расписание
   const activeSchedule = useMemo<ScheduleItem[]>(() => {
     const list = schedule as ScheduleItemWithMeta[];
     const filtered = list.filter((item) =>
@@ -296,10 +295,10 @@ export const App: React.FC = () => {
   }, [fetchAllGroupData, notifyGroupChanged]);
 
   const handleLoginSuccess = (session: AuthSession) => {
-    if (isMaintenanceActive && !isAdminAccount(session.account)) {
+    if (isMaintenanceActive && !canBypassMaintenance(session.account)) {
       setShowAdminLoginOverlay(false);
       setMaintenanceNotice(
-        'Во время технических работ вход разрешён только администраторам. Пожалуйста, зайдите позже.',
+        'Во время технических работ вход разрешён только администраторам и тестировщикам. Пожалуйста, зайдите позже.',
       );
       return;
     }
@@ -332,8 +331,8 @@ export const App: React.FC = () => {
 
   const hasBackdrop = uiSettings.wallpaper !== 'none' || uiSettings.effect !== 'none';
 
-  // Блокировка сайта во время активных техработ для всех, кроме администраторов
-  if (isMaintenanceActive && !isAdmin) {
+  // Блокировка сайта во время активных техработ для всех, кроме админов и тестировщиков
+  if (isMaintenanceActive && !canBypassMaint) {
     if (showAdminLoginOverlay) {
       return (
         <>
@@ -407,34 +406,36 @@ export const App: React.FC = () => {
           </div>
         </header>
 
-        {/* Плашка для админа при включённых техработах */}
-        {isAdmin && maintenance.enabled && (
+        {/* Плашка для админов и тестировщиков при включённых техработах */}
+        {canBypassMaint && maintenance.enabled && (
           <div className="bg-accent-muted border-b border-accent px-4 py-2.5">
             <div className="max-w-2xl mx-auto flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-ink-primary">
                 <Wrench size={15} className="text-accent-bright shrink-0" />
                 <span>
                   {isMaintenanceActive
-                    ? 'Техработы активны (доступ только админам)'
+                    ? 'Техработы активны (доступ только админам и тестировщикам)'
                     : 'Запланированы техработы'}
                   {maintenance.ends_at ? ` до ${formatShortRuDateTime(maintenance.ends_at)}` : ''}
                 </span>
               </div>
-              <button
-                type="button"
-                disabled={disablingMaintenance}
-                onClick={handleDisableMaintenanceQuick}
-                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
-              >
-                <PowerOff size={13} />
-                <span>{disablingMaintenance ? 'Отключение...' : 'Отключить техработы'}</span>
-              </button>
+              {isSenior && (
+                <button
+                  type="button"
+                  disabled={disablingMaintenance}
+                  onClick={handleDisableMaintenanceQuick}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <PowerOff size={13} />
+                  <span>{disablingMaintenance ? 'Отключение...' : 'Отключить техработы'}</span>
+                </button>
+              )}
             </div>
           </div>
         )}
 
         {/* Предупреждение для пользователей, если техработы запланированы на будущее */}
-        {!isAdmin && isMaintenanceScheduled && (
+        {!canBypassMaint && isMaintenanceScheduled && (
           <div className="bg-bg-elevated border-b border-line px-4 py-2 text-center text-xs text-ink-secondary">
             ⚠️ Запланированы технические работы:{' '}
             <span className="text-ink-primary font-semibold">
