@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AccountRecord, GroupRecord, Profile, UserRole } from '../types/database';
-import { ROLE_LABELS, isAdminAccount } from '../lib/permissions';
+import { ROLE_LABELS, canSwitchGroups, isAnyAdmin, isSeniorAdmin } from '../lib/permissions';
 import type { UiSettings } from '../lib/theme';
 import { AppearancePanel } from './AppearancePanel';
 import { AdminAccountsPanel } from './AdminAccountsPanel';
@@ -75,7 +75,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onLogout,
   onMutated,
 }) => {
-  const isAdmin = isAdminAccount(account);
+  const isSenior = isSeniorAdmin(account);
+  const isAdmin = isAnyAdmin(account);
+  const canSwitch = canSwitchGroups(account);
   const isHeadman = account.role === 'headman';
 
   const [section, setSection] = useState<SettingsSection>('profile');
@@ -164,8 +166,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     alertDot?: boolean;
   }[] = [
     { id: 'accounts', label: 'Учётки', icon: Users },
-    { id: 'devices', label: 'Устройства', icon: MonitorSmartphone },
-    { id: 'maintenance', label: 'Техработы', icon: Wrench, alertDot: maintenance.enabled },
+    ...(isSenior
+      ? [
+          { id: 'devices' as SettingsSection, label: 'Устройства', icon: MonitorSmartphone },
+          {
+            id: 'maintenance' as SettingsSection,
+            label: 'Техработы',
+            icon: Wrench,
+            alertDot: maintenance.enabled,
+          },
+        ]
+      : []),
   ];
 
   const tabBtnClass = (active: boolean) =>
@@ -177,7 +188,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Навигация по подпунктам настроек */}
       <nav
         aria-label="Разделы настроек"
         className="p-3 rounded-xl bg-bg-surface border border-line space-y-2.5"
@@ -204,9 +214,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <div className="pt-2 border-t border-line space-y-1.5">
             <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-ink-muted px-0.5">
               <Shield size={12} className="text-accent-bright" />
-              <span>Админ-панель</span>
+              <span>{isSenior ? 'Админ-панель (Старший)' : 'Админ-панель (Младший)'}</span>
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className={`grid gap-1.5 ${adminTabs.length === 1 ? 'grid-cols-1' : 'grid-cols-3'}`}>
               {adminTabs.map(({ id, label, icon: Icon, alertDot }) => (
                 <button
                   key={id}
@@ -229,7 +239,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         )}
       </nav>
 
-      {/* Раздел 1: Профиль и смена активной группы */}
       {section === 'profile' && (
         <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -261,16 +270,16 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <div>
               Группа:{' '}
               <span className="text-ink-primary font-semibold">
-                {isAdmin ? 'Все группы (Администратор)' : activeGroup?.name || 'Не назначена'}
+                {canSwitch ? 'Все группы' : activeGroup?.name || 'Не назначена'}
               </span>
             </div>
           </div>
 
-          {isAdmin && groups.length > 0 && (
+          {canSwitch && groups.length > 0 && (
             <div className="pt-2 border-t border-line space-y-1.5">
               <label className="text-xs font-semibold text-ink-secondary flex items-center gap-1.5">
                 <Users size={14} className="text-accent-bright" />
-                <span>Активная учебная группа (переключение для Админа)</span>
+                <span>Активная учебная группа (переключение)</span>
               </label>
               <select
                 value={activeGroup?.id ?? ''}
@@ -291,12 +300,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </section>
       )}
 
-      {/* Раздел 2: Оформление */}
       {section === 'appearance' && (
         <AppearancePanel settings={uiSettings} onChange={onUiSettingsChange} />
       )}
 
-      {/* Раздел 3: Техподдержка */}
       {section === 'support' && (
         <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -342,7 +349,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </section>
       )}
 
-      {/* Раздел 4: Панель Старосты */}
       {section === 'headman' && isHeadman && activeGroup && (
         <section className="p-4 rounded-xl bg-bg-surface border border-line space-y-3">
           <div className="flex items-center gap-2">
@@ -408,7 +414,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </section>
       )}
 
-      {/* Админ-разделы (каждый на отдельной вкладке) */}
       {isAdmin && section === 'accounts' && (
         <AdminAccountsPanel
           supabase={supabase}
@@ -420,9 +425,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         />
       )}
 
-      {isAdmin && section === 'devices' && <AdminDevicesPanel supabase={supabase} />}
+      {isSenior && section === 'devices' && <AdminDevicesPanel supabase={supabase} />}
 
-      {isAdmin && section === 'maintenance' && (
+      {isSenior && section === 'maintenance' && (
         <AdminMaintenancePanel
           supabase={supabase}
           status={maintenance}
